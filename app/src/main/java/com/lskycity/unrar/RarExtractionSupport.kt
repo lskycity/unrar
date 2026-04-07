@@ -7,11 +7,9 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
@@ -27,8 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 private const val EXTRACTION_CANCELLED_MESSAGE = "Extraction canceled."
-private const val NOTIFICATION_PROGRESS_MAX = 1000
-private const val NOTIFICATION_UPDATE_INTERVAL_MS = 250L
+private const val NOTIFICATION_PROGRESS_MAX = 100
+private const val NOTIFICATION_MIN_UPDATE_INTERVAL_MS = 500L
 
 data class ExtractionDialogState(
     val archivePath: String? = null,
@@ -94,9 +92,10 @@ class RarExtractionService : Service() {
     private val notificationManager by lazy {
         getSystemService(NotificationManager::class.java)
     }
-    private var lastNotifiedProgressValue: Int? = null
-    private var lastNotificationUpdatedAtMillis: Long = 0L
+    private var foregroundStarted = false
+    private var lastNotifiedPercent: Int? = null
     private var lastNotificationCancellingState: Boolean = false
+    private var lastNotificationUpdateAtMillis: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -189,15 +188,15 @@ class RarExtractionService : Service() {
         isCancelling: Boolean,
         force: Boolean = false
     ) {
-        val progressValue = progress
+        val progressPercent = progress
             ?.coerceIn(0f, 1f)
             ?.times(NOTIFICATION_PROGRESS_MAX)
             ?.roundToInt()
         val now = System.currentTimeMillis()
-        val shouldUpdate = force ||
-            progressValue != lastNotifiedProgressValue ||
-            isCancelling != lastNotificationCancellingState ||
-            now - lastNotificationUpdatedAtMillis >= NOTIFICATION_UPDATE_INTERVAL_MS
+        val stateChanged = progressPercent != lastNotifiedPercent ||
+            isCancelling != lastNotificationCancellingState
+        val intervalReached = now - lastNotificationUpdateAtMillis >= NOTIFICATION_MIN_UPDATE_INTERVAL_MS
+        val shouldUpdate = force || (stateChanged && intervalReached)
 
         if (!shouldUpdate) {
             return
@@ -208,20 +207,15 @@ class RarExtractionService : Service() {
             progress = progress,
             isCancelling = isCancelling
         )
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            notification,
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else {
-                0
-            }
-        )
-        notificationManager.notify(NOTIFICATION_ID, notification)
-        lastNotifiedProgressValue = progressValue
-        lastNotificationUpdatedAtMillis = now
+        if (!foregroundStarted) {
+            startForeground(NOTIFICATION_ID, notification)
+            foregroundStarted = true
+        } else {
+            notificationManager.notify(NOTIFICATION_ID, notification)
+        }
+        lastNotifiedPercent = progressPercent
         lastNotificationCancellingState = isCancelling
+        lastNotificationUpdateAtMillis = now
     }
 
     private fun buildNotification(
@@ -248,16 +242,20 @@ class RarExtractionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val normalizedProgress = progress?.coerceIn(0f, 1f)
-        val progressPercentText = normalizedProgress?.times(100f)?.let { value ->
-            String.format("%.1f%%", value)
-        }
-        val progressValue = normalizedProgress?.times(NOTIFICATION_PROGRESS_MAX)?.roundToInt()
+        val progressPercent = progress
+            ?.coerceIn(0f, 1f)
+            ?.times(NOTIFICATION_PROGRESS_MAX)
+            ?.roundToInt()
         val contentText = when {
             isCancelling -> "Cancelling $archiveName..."
-            progressPercentText != null -> "Extracting $archiveName ($progressPercentText)"
+            progressPercent != null -> "Extracting $archiveName ($progressPercent%)"
             else -> "Extracting $archiveName"
         }
+
+        val progressStyle = NotificationCompat.ProgressStyle()
+            .setProgress(progressPercent ?: 0)
+            .setProgressIndeterminate(progressPercent == null)
+            .setStyledByProgress(true)
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_file_archive)
@@ -267,11 +265,7 @@ class RarExtractionService : Service() {
             .setOngoing(!isCancelling)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setProgress(
-                NOTIFICATION_PROGRESS_MAX,
-                progressValue ?: 0,
-                progressValue == null
-            )
+            .setStyle(progressStyle)
             .addAction(0, "Cancel", cancelIntent)
             .build()
     }
@@ -283,7 +277,7 @@ class RarExtractionService : Service() {
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
             "RAR extraction",
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_DEFAULT
         )
         notificationManager.createNotificationChannel(channel)
     }
