@@ -127,6 +127,7 @@ fun MainScreen() {
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
     val extractionDialogState by mainViewModel.extractionDialogState.collectAsState()
     val activeExtractionState by mainViewModel.activeExtractionState.collectAsState()
+    val extractionQueueState by mainViewModel.extractionQueueState.collectAsState()
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
@@ -188,6 +189,14 @@ fun MainScreen() {
 
                 is ExtractionEvent.Failed -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
+                }
+
+                is ExtractionEvent.Queued -> {
+                    Toast.makeText(
+                        context,
+                        "${event.archiveName} added to queue (#${event.position}).",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
 
                 ExtractionEvent.Cancelled -> {
@@ -297,7 +306,34 @@ fun MainScreen() {
                         ).show()
                     }
                 },
-                onRarFileClick = { file -> mainViewModel.showExtractionDialog(file.absolutePath) },
+                onRarFileClick = { file ->
+                    val archivePath = file.absolutePath
+                    val activeTask = extractionQueueState.activeTask
+                    val queuedPosition = extractionQueueState.pendingTasks
+                        .indexOfFirst { task -> task.archivePath == archivePath }
+
+                    when {
+                        activeTask?.archivePath == archivePath -> {
+                            Toast.makeText(
+                                context,
+                                "${file.name} is already extracting.",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                        queuedPosition >= 0 -> {
+                            Toast.makeText(
+                                context,
+                                "${file.name} is already in queue (#${queuedPosition + 1}).",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+
+                        else -> {
+                            mainViewModel.showExtractionDialog(archivePath)
+                        }
+                    }
+                },
                 onNavigateUp = { position ->
                     scrollPositions[currentPath] = position
                     val parent = currentDirectory?.parentFile
@@ -306,7 +342,11 @@ fun MainScreen() {
                     }
                 },
                 activeExtractionState = activeExtractionState,
-                onCancelExtraction = { mainViewModel.cancelExtraction(context) }
+                queuePendingCount = extractionQueueState.pendingTasks.size,
+                onCancelExtraction = { mainViewModel.cancelExtraction(context) },
+                onOpenQueue = {
+                    context.startActivity(Intent(context, ExtractionQueueActivity::class.java))
+                }
             )
         }
     }
@@ -346,7 +386,9 @@ fun FileBrowserScreen(
     onNavigateUp: (ScrollPosition) -> Unit,
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
+    queuePendingCount: Int,
     onCancelExtraction: () -> Unit,
+    onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     key(currentDirectory.absolutePath) {
@@ -374,7 +416,9 @@ fun FileBrowserScreen(
             if (activeExtractionState.isRunning) {
                 ActiveExtractionCard(
                     state = activeExtractionState,
-                    onCancel = onCancelExtraction
+                    queuePendingCount = queuePendingCount,
+                    onCancel = onCancelExtraction,
+                    onOpenQueue = onOpenQueue
                 )
             }
             if (currentDirectory.absolutePath != sharedStorageRoot().absolutePath) {
@@ -426,7 +470,9 @@ fun FileBrowserScreen(
 @Composable
 private fun ActiveExtractionCard(
     state: ActiveExtractionState,
-    onCancel: () -> Unit
+    queuePendingCount: Int,
+    onCancel: () -> Unit,
+    onOpenQueue: () -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -460,8 +506,15 @@ private fun ActiveExtractionCard(
                     }
                 }
                 if (!state.isCancelling) {
-                    TextButton(onClick = onCancel) {
-                        Text("Cancel")
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (queuePendingCount > 0) {
+                            TextButton(onClick = onOpenQueue) {
+                                Text("Queue ($queuePendingCount)")
+                            }
+                        }
+                        TextButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
                     }
                 }
             }
@@ -740,6 +793,7 @@ class MainViewModel : ViewModel() {
 
     private val localEvents = MutableSharedFlow<ExtractionEvent>(extraBufferCapacity = 4)
     val activeExtractionState = ExtractionRepository.state
+    val extractionQueueState = ExtractionRepository.queueState
     val events: Flow<ExtractionEvent> = merge(ExtractionRepository.events, localEvents)
 
     fun showExtractionDialog(archivePath: String) {
@@ -760,15 +814,20 @@ class MainViewModel : ViewModel() {
     fun startExtraction(context: Context) {
         val state = _extractionDialogState.value
         val archivePath = state.archivePath ?: return
-        if (activeExtractionState.value.isRunning) {
-            localEvents.tryEmit(ExtractionEvent.Failed("Another extraction is already running."))
-            return
-        }
-        RarExtractionService.start(
+        val isRunning = activeExtractionState.value.isRunning
+        val queuePosition = RarExtractionService.enqueue(
             context = context.applicationContext,
             archivePath = archivePath,
             password = state.password.ifBlank { null }
         )
+        if (isRunning && queuePosition > 0) {
+            localEvents.tryEmit(
+                ExtractionEvent.Queued(
+                    archiveName = File(archivePath).name,
+                    position = queuePosition
+                )
+            )
+        }
         _extractionDialogState.value = ExtractionDialogState()
     }
 

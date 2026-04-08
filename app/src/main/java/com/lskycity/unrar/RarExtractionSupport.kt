@@ -13,9 +13,11 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -41,48 +43,105 @@ data class ActiveExtractionState(
     val isCancelling: Boolean = false
 )
 
+data class ExtractionTask(
+    val id: Long,
+    val archivePath: String,
+    val password: String?,
+    val enqueuedAtMillis: Long
+)
+
+data class ExtractionQueueState(
+    val activeTask: ExtractionTask? = null,
+    val pendingTasks: List<ExtractionTask> = emptyList()
+)
+
 sealed interface ExtractionEvent {
     data class Completed(val outputFolderName: String) : ExtractionEvent
     data class Failed(val message: String) : ExtractionEvent
+    data class Queued(val archiveName: String, val position: Int) : ExtractionEvent
     data object Cancelled : ExtractionEvent
 }
 
 object ExtractionRepository {
     private val _state = MutableStateFlow(ActiveExtractionState())
     val state = _state.asStateFlow()
+    private val _queueState = MutableStateFlow(ExtractionQueueState())
+    val queueState = _queueState.asStateFlow()
 
     private val _events = MutableSharedFlow<ExtractionEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
+    private val taskIdGenerator = AtomicLong(0L)
 
-    fun markStarted(archivePath: String) {
-        _state.value = ActiveExtractionState(
+    @Synchronized
+    fun enqueueTask(archivePath: String, password: String?): ExtractionTask {
+        val task = ExtractionTask(
+            id = taskIdGenerator.incrementAndGet(),
             archivePath = archivePath,
-            archiveName = File(archivePath).name,
+            password = password,
+            enqueuedAtMillis = System.currentTimeMillis()
+        )
+        _queueState.value = _queueState.value.copy(
+            pendingTasks = _queueState.value.pendingTasks + task
+        )
+        return task
+    }
+
+    @Synchronized
+    fun pendingPosition(taskId: Long): Int {
+        val index = _queueState.value.pendingTasks.indexOfFirst { it.id == taskId }
+        return if (index >= 0) index + 1 else 0
+    }
+
+    @Synchronized
+    fun dequeueNextPendingTask(): ExtractionTask? {
+        val tasks = _queueState.value.pendingTasks
+        if (tasks.isEmpty()) {
+            return null
+        }
+        val nextTask = tasks.first()
+        _queueState.value = _queueState.value.copy(pendingTasks = tasks.drop(1))
+        return nextTask
+    }
+
+    @Synchronized
+    fun markStarted(task: ExtractionTask) {
+        _state.value = ActiveExtractionState(
+            archivePath = task.archivePath,
+            archiveName = File(task.archivePath).name,
             progress = 0f,
             isRunning = true
         )
+        _queueState.value = _queueState.value.copy(activeTask = task)
     }
 
+    @Synchronized
     fun updateProgress(progress: Float?) {
         _state.value = _state.value.copy(progress = progress)
     }
 
+    @Synchronized
     fun markCancelling() {
         _state.value = _state.value.copy(isCancelling = true)
     }
 
+    @Synchronized
     fun markCompleted(outputFolder: File?) {
         _state.value = ActiveExtractionState()
+        _queueState.value = _queueState.value.copy(activeTask = null)
         _events.tryEmit(ExtractionEvent.Completed(outputFolder?.name.orEmpty()))
     }
 
+    @Synchronized
     fun markFailed(message: String) {
         _state.value = ActiveExtractionState()
+        _queueState.value = _queueState.value.copy(activeTask = null)
         _events.tryEmit(ExtractionEvent.Failed(message))
     }
 
+    @Synchronized
     fun markCancelled() {
         _state.value = ActiveExtractionState()
+        _queueState.value = _queueState.value.copy(activeTask = null)
         _events.tryEmit(ExtractionEvent.Cancelled)
     }
 }
@@ -96,6 +155,7 @@ class RarExtractionService : Service() {
     private var lastNotifiedPercent: Int? = null
     private var lastNotificationCancellingState: Boolean = false
     private var lastNotificationUpdateAtMillis: Long = 0L
+    private var queueJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -116,22 +176,13 @@ class RarExtractionService : Service() {
                 }
             }
 
-            ACTION_START_EXTRACTION -> {
-                val archivePath = intent.getStringExtra(EXTRA_ARCHIVE_PATH) ?: return START_NOT_STICKY
-                val password = intent.getStringExtra(EXTRA_PASSWORD)
-                if (ExtractionRepository.state.value.isRunning) {
-                    ExtractionRepository.markFailed("Another extraction is already running.")
-                    stopSelf()
+            ACTION_PROCESS_QUEUE -> {
+                if (queueJob?.isActive == true) {
                     return START_NOT_STICKY
                 }
-
-                updateNotification(
-                    archiveName = File(archivePath).name,
-                    progress = 0f,
-                    isCancelling = false,
-                    force = true
-                )
-                startExtraction(archivePath, password)
+                queueJob = serviceScope.launch {
+                    processQueue()
+                }
             }
         }
 
@@ -139,46 +190,59 @@ class RarExtractionService : Service() {
     }
 
     override fun onDestroy() {
+        queueJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
 
-    private fun startExtraction(archivePath: String, password: String?) {
-        serviceScope.launch {
-            ExtractionRepository.markStarted(archivePath)
-            RarNative.resetCancellation()
+    private suspend fun processQueue() {
+        while (true) {
+            val task = ExtractionRepository.dequeueNextPendingTask() ?: break
+            processSingleTask(task)
+        }
 
-            val result = extractRarArchive(
-                rarFile = File(archivePath),
-                password = password,
-                onProgress = { progress ->
-                    ExtractionRepository.updateProgress(progress)
-                    updateNotification(
-                        archiveName = File(archivePath).name,
-                        progress = progress,
-                        isCancelling = ExtractionRepository.state.value.isCancelling
-                    )
-                }
-            )
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
 
-            when {
-                result.isSuccess -> {
-                    ExtractionRepository.markCompleted(result.getOrNull())
-                }
+    private fun processSingleTask(task: ExtractionTask) {
+        val archiveFile = File(task.archivePath)
+        ExtractionRepository.markStarted(task)
+        RarNative.resetCancellation()
+        updateNotification(
+            archiveName = archiveFile.name,
+            progress = 0f,
+            isCancelling = false,
+            force = true
+        )
 
-                result.exceptionOrNull()?.message == EXTRACTION_CANCELLED_MESSAGE -> {
-                    ExtractionRepository.markCancelled()
-                }
+        val result = extractRarArchive(
+            rarFile = archiveFile,
+            password = task.password,
+            onProgress = { progress ->
+                ExtractionRepository.updateProgress(progress)
+                updateNotification(
+                    archiveName = archiveFile.name,
+                    progress = progress,
+                    isCancelling = ExtractionRepository.state.value.isCancelling
+                )
+            }
+        )
 
-                else -> {
-                    ExtractionRepository.markFailed(
-                        result.exceptionOrNull()?.message ?: "Failed to extract RAR file."
-                    )
-                }
+        when {
+            result.isSuccess -> {
+                ExtractionRepository.markCompleted(result.getOrNull())
             }
 
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            result.exceptionOrNull()?.message == EXTRACTION_CANCELLED_MESSAGE -> {
+                ExtractionRepository.markCancelled()
+            }
+
+            else -> {
+                ExtractionRepository.markFailed(
+                    result.exceptionOrNull()?.message ?: "Failed to extract RAR file."
+                )
+            }
         }
     }
 
@@ -262,7 +326,9 @@ class RarExtractionService : Service() {
             .setContentTitle("RAR extraction")
             .setContentText(contentText)
             .setContentIntent(contentIntent)
-            .setOngoing(!isCancelling)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setOngoing(true)
+            .setRequestPromotedOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setStyle(progressStyle)
@@ -283,18 +349,25 @@ class RarExtractionService : Service() {
     }
 
     companion object {
-        private const val ACTION_START_EXTRACTION = "com.lskycity.unrar.action.START_EXTRACTION"
+        private const val ACTION_PROCESS_QUEUE = "com.lskycity.unrar.action.PROCESS_QUEUE"
         private const val ACTION_CANCEL_EXTRACTION = "com.lskycity.unrar.action.CANCEL_EXTRACTION"
-        private const val EXTRA_ARCHIVE_PATH = "archive_path"
-        private const val EXTRA_PASSWORD = "password"
         private const val NOTIFICATION_CHANNEL_ID = "rar_extraction"
         private const val NOTIFICATION_ID = 1001
 
-        fun start(context: Context, archivePath: String, password: String?) {
+        fun enqueue(
+            context: Context,
+            archivePath: String,
+            password: String?
+        ): Int {
+            val task = ExtractionRepository.enqueueTask(archivePath, password)
+            val position = ExtractionRepository.pendingPosition(task.id)
+            startQueueProcessing(context)
+            return position
+        }
+
+        fun startQueueProcessing(context: Context) {
             val intent = Intent(context, RarExtractionService::class.java).apply {
-                action = ACTION_START_EXTRACTION
-                putExtra(EXTRA_ARCHIVE_PATH, archivePath)
-                putExtra(EXTRA_PASSWORD, password)
+                action = ACTION_PROCESS_QUEUE
             }
             ContextCompat.startForegroundService(context, intent)
         }
