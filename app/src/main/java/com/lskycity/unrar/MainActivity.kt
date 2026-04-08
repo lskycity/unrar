@@ -6,12 +6,16 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color as AndroidColor
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.Size
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -188,7 +192,7 @@ fun MainScreen() {
                 }
 
                 is ExtractionEvent.Failed -> {
-                    Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
+                    showRedToast(context, event.message)
                 }
 
                 is ExtractionEvent.Queued -> {
@@ -506,7 +510,7 @@ private fun ActiveExtractionCard(
                     }
                 }
                 if (!state.isCancelling) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         if (queuePendingCount > 0) {
                             TextButton(onClick = onOpenQueue) {
                                 Text("Queue ($queuePendingCount)")
@@ -852,6 +856,18 @@ private fun openAllFilesAccessSettings(context: Context) {
     } catch (_: ActivityNotFoundException) {
         context.startActivity(fallbackIntent)
     }
+}
+
+private fun showRedToast(context: Context, message: String) {
+    val styledText = SpannableString(message).apply {
+        setSpan(
+            ForegroundColorSpan(AndroidColor.RED),
+            0,
+            length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+    }
+    Toast.makeText(context, styledText, Toast.LENGTH_LONG).show()
 }
 
 @Preview(showBackground = true)
