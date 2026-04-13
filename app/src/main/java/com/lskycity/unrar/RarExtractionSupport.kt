@@ -11,10 +11,20 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.FileInputStream
+import java.io.FilterInputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
+import org.apache.commons.compress.archivers.sevenz.SevenZFile
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
+import net.lingala.zip4j.ZipFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +39,7 @@ import kotlinx.coroutines.launch
 private const val EXTRACTION_CANCELLED_MESSAGE = "Extraction canceled."
 private const val NOTIFICATION_PROGRESS_MAX = 100
 private const val NOTIFICATION_MIN_UPDATE_INTERVAL_MS = 500L
+private const val BUFFER_SIZE = 8192
 
 data class ExtractionDialogState(
     val archivePath: String? = null,
@@ -104,6 +115,17 @@ object ExtractionRepository {
     }
 
     @Synchronized
+    fun removePendingTask(taskId: Long): Boolean {
+        val tasks = _queueState.value.pendingTasks
+        val updated = tasks.filterNot { it.id == taskId }
+        if (updated.size == tasks.size) {
+            return false
+        }
+        _queueState.value = _queueState.value.copy(pendingTasks = updated)
+        return true
+    }
+
+    @Synchronized
     fun markStarted(task: ExtractionTask) {
         _state.value = ActiveExtractionState(
             archivePath = task.archivePath,
@@ -170,6 +192,7 @@ class RarExtractionService : Service() {
                         isCancelling = true,
                         force = true
                     )
+                    ExtractionCancellation.requestCancel()
                     RarNative.cancelExtraction()
                 } else {
                     stopSelf()
@@ -208,6 +231,7 @@ class RarExtractionService : Service() {
     private fun processSingleTask(task: ExtractionTask) {
         val archiveFile = File(task.archivePath)
         ExtractionRepository.markStarted(task)
+        ExtractionCancellation.reset()
         RarNative.resetCancellation()
         updateNotification(
             archiveName = archiveFile.name,
@@ -216,8 +240,8 @@ class RarExtractionService : Service() {
             force = true
         )
 
-        val result = extractRarArchive(
-            rarFile = archiveFile,
+        val result = extractArchive(
+            archiveFile = archiveFile,
             password = task.password,
             onProgress = { progress ->
                 ExtractionRepository.updateProgress(progress)
@@ -240,7 +264,7 @@ class RarExtractionService : Service() {
 
             else -> {
                 ExtractionRepository.markFailed(
-                    result.exceptionOrNull()?.message ?: "Failed to extract RAR file."
+                    result.exceptionOrNull()?.message ?: "Failed to extract archive."
                 )
             }
         }
@@ -323,7 +347,7 @@ class RarExtractionService : Service() {
 
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_file_archive)
-            .setContentTitle("RAR extraction")
+            .setContentTitle("Archive extraction")
             .setContentText(contentText)
             .setContentIntent(contentIntent)
             .setCategory(NotificationCompat.CATEGORY_PROGRESS)
@@ -342,7 +366,7 @@ class RarExtractionService : Service() {
         }
         val channel = NotificationChannel(
             NOTIFICATION_CHANNEL_ID,
-            "RAR extraction",
+            "Archive extraction",
             NotificationManager.IMPORTANCE_DEFAULT
         )
         notificationManager.createNotificationChannel(channel)
@@ -381,33 +405,77 @@ class RarExtractionService : Service() {
     }
 }
 
-fun extractRarArchive(
-    rarFile: File,
+fun extractArchive(
+    archiveFile: File,
     password: String?,
     onProgress: (Float?) -> Unit = {}
 ): Result<File> {
-    if (!rarFile.exists() || !rarFile.isFile) {
-        return Result.failure(IOException("RAR file is not available."))
+    if (!archiveFile.exists() || !archiveFile.isFile) {
+        return Result.failure(IOException("Archive file is not available."))
     }
 
     return runCatching {
-        val outputDirectory = createUniqueExtractionDirectory(rarFile)
+        val outputDirectory = createUniqueExtractionDirectory(archiveFile)
         val errorMessage = try {
-            RarNative.extractArchiveWithProgress(
-                archivePath = rarFile.absolutePath,
-                outputDirectory = outputDirectory.absolutePath,
-                password = password,
-                progressListener = RarNative.ProgressListener { processedBytes, totalBytes ->
-                    if (totalBytes > 0L) {
-                        onProgress(processedBytes.toFloat() / totalBytes.toFloat())
-                    } else {
-                        onProgress(null)
-                    }
+            when {
+                archiveFile.name.endsWith(".rar", ignoreCase = true) -> {
+                    RarNative.extractArchiveWithProgress(
+                        archivePath = archiveFile.absolutePath,
+                        outputDirectory = outputDirectory.absolutePath,
+                        password = password,
+                        progressListener = RarNative.ProgressListener { processedBytes, totalBytes ->
+                            if (totalBytes > 0L) {
+                                onProgress(processedBytes.toFloat() / totalBytes.toFloat())
+                            } else {
+                                onProgress(null)
+                            }
+                        }
+                    )
                 }
-            )
+
+                archiveFile.name.endsWith(".zip", ignoreCase = true) -> {
+                    extractZipArchive(
+                        archiveFile = archiveFile,
+                        outputDirectory = outputDirectory,
+                        password = password,
+                        onProgress = onProgress
+                    )
+                    null
+                }
+
+                archiveFile.name.endsWith(".7z", ignoreCase = true) -> {
+                    extract7zArchive(
+                        archiveFile = archiveFile,
+                        outputDirectory = outputDirectory,
+                        password = password,
+                        onProgress = onProgress
+                    )
+                    null
+                }
+
+                isTarArchiveFileName(archiveFile.name) -> {
+                    extractTarArchive(
+                        archiveFile = archiveFile,
+                        outputDirectory = outputDirectory,
+                        password = password,
+                        onProgress = onProgress
+                    )
+                    null
+                }
+
+                else -> {
+                    "Unsupported archive type."
+                }
+            }
+        } catch (_: ExtractionCancelledException) {
+            outputDirectory.deleteRecursively()
+            throw IOException(EXTRACTION_CANCELLED_MESSAGE)
         } catch (exception: Throwable) {
             outputDirectory.deleteRecursively()
-            throw IOException("Native RAR extraction is unavailable.", exception)
+            if (exception is IOException) {
+                throw exception
+            }
+            throw IOException(exception.message ?: "Archive extraction is unavailable.", exception)
         }
 
         if (errorMessage != null) {
@@ -417,6 +485,262 @@ fun extractRarArchive(
 
         outputDirectory
     }
+}
+
+private fun extractZipArchive(
+    archiveFile: File,
+    outputDirectory: File,
+    password: String?,
+    onProgress: (Float?) -> Unit
+) {
+    val zipFile = ZipFile(archiveFile)
+    if (!password.isNullOrEmpty()) {
+        zipFile.setPassword(password.toCharArray())
+    }
+
+    val fileHeaders = zipFile.fileHeaders ?: emptyList()
+    val totalBytes = fileHeaders
+            .filter { !it.isDirectory && it.uncompressedSize > 0 }
+            .sumOf { it.uncompressedSize }
+            .coerceAtLeast(1L)
+    var processedBytes = 0L
+
+    fileHeaders.forEach { header ->
+            ensureNotCancelled()
+            val entryName = header.fileName ?: throw IOException("ZIP entry name is invalid.")
+            val targetFile = resolveSafeOutputFile(outputDirectory, entryName)
+            if (header.isDirectory) {
+                if (!targetFile.exists() && !targetFile.mkdirs()) {
+                    throw IOException("Failed to create output folder.")
+                }
+                return@forEach
+            }
+
+            targetFile.parentFile?.let { parent ->
+                if (!parent.exists() && !parent.mkdirs()) {
+                    throw IOException("Failed to create output folder.")
+                }
+            }
+
+            zipFile.getInputStream(header).use { input ->
+                targetFile.outputStream().buffered(BUFFER_SIZE).use { output ->
+                    copyWithProgress(
+                        input = input,
+                        output = output,
+                        onChunk = { copied ->
+                            processedBytes += copied
+                            onProgress(processedBytes.toFloat() / totalBytes.toFloat())
+                        }
+                    )
+                }
+            }
+    }
+}
+
+private fun extract7zArchive(
+    archiveFile: File,
+    outputDirectory: File,
+    password: String?,
+    onProgress: (Float?) -> Unit
+) {
+    val totalBytes = openSevenZFile(archiveFile, password).use { sevenZFile ->
+        generateSequence { sevenZFile.nextEntry }
+            .filter { !it.isDirectory && it.size > 0 }
+            .sumOf { it.size }
+            .coerceAtLeast(1L)
+    }
+    var processedBytes = 0L
+
+    openSevenZFile(archiveFile, password).use { sevenZFile ->
+        val buffer = ByteArray(BUFFER_SIZE)
+        while (true) {
+            ensureNotCancelled()
+            val entry = sevenZFile.nextEntry ?: break
+            val targetFile = resolveSafeOutputFile(outputDirectory, entry.name)
+            if (entry.isDirectory) {
+                if (!targetFile.exists() && !targetFile.mkdirs()) {
+                    throw IOException("Failed to create output folder.")
+                }
+                continue
+            }
+
+            targetFile.parentFile?.let { parent ->
+                if (!parent.exists() && !parent.mkdirs()) {
+                    throw IOException("Failed to create output folder.")
+                }
+            }
+
+            targetFile.outputStream().buffered(BUFFER_SIZE).use { output ->
+                while (true) {
+                    ensureNotCancelled()
+                    val read = sevenZFile.read(buffer)
+                    if (read <= 0) {
+                        break
+                    }
+                    output.write(buffer, 0, read)
+                    processedBytes += read
+                    onProgress(processedBytes.toFloat() / totalBytes.toFloat())
+                }
+            }
+        }
+    }
+}
+
+private fun openSevenZFile(archiveFile: File, password: String?): SevenZFile {
+    return if (password.isNullOrEmpty()) {
+        SevenZFile(archiveFile)
+    } else {
+        SevenZFile(archiveFile, password.toCharArray())
+    }
+}
+
+private fun isTarArchiveFileName(fileName: String): Boolean {
+    val lowerName = fileName.lowercase()
+    return lowerName.endsWith(".tar") ||
+        lowerName.endsWith(".tgz") ||
+        lowerName.endsWith(".tar.gz") ||
+        lowerName.endsWith(".tbz2") ||
+        lowerName.endsWith(".tar.bz2") ||
+        lowerName.endsWith(".txz") ||
+        lowerName.endsWith(".tar.xz")
+}
+
+private fun extractTarArchive(
+    archiveFile: File,
+    outputDirectory: File,
+    password: String?,
+    onProgress: (Float?) -> Unit
+) {
+    if (!password.isNullOrEmpty()) {
+        throw IOException("TAR password is not supported.")
+    }
+
+    val totalBytes = archiveFile.length().coerceAtLeast(1L)
+    FileInputStream(archiveFile).use { rawInput ->
+        val countingInput = CountingInputStream(rawInput)
+        val tarInput = tarInputStreamForFileName(archiveFile.name, countingInput)
+        tarInput.use { archiveInput ->
+            while (true) {
+                ensureNotCancelled()
+                val entry = archiveInput.nextTarEntry ?: break
+                val targetFile = resolveSafeOutputFile(outputDirectory, entry.name)
+
+                if (entry.isDirectory) {
+                    if (!targetFile.exists() && !targetFile.mkdirs()) {
+                        throw IOException("Failed to create output folder.")
+                    }
+                    continue
+                }
+
+                targetFile.parentFile?.let { parent ->
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        throw IOException("Failed to create output folder.")
+                    }
+                }
+
+                targetFile.outputStream().buffered(BUFFER_SIZE).use { output ->
+                    copyWithProgress(
+                        input = archiveInput,
+                        output = output,
+                        onChunk = {
+                            val normalized = countingInput.bytesRead.coerceAtMost(totalBytes)
+                            onProgress(normalized.toFloat() / totalBytes.toFloat())
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun tarInputStreamForFileName(fileName: String, input: InputStream): TarArchiveInputStream {
+    val bufferedInput = input.buffered(BUFFER_SIZE)
+    val lowerName = fileName.lowercase()
+    val decompressedInput = when {
+        lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") ->
+            GzipCompressorInputStream(bufferedInput)
+
+        lowerName.endsWith(".tar.bz2") || lowerName.endsWith(".tbz2") ->
+            BZip2CompressorInputStream(bufferedInput)
+
+        lowerName.endsWith(".tar.xz") || lowerName.endsWith(".txz") ->
+            XZCompressorInputStream(bufferedInput)
+
+        else -> bufferedInput
+    }
+    return TarArchiveInputStream(decompressedInput)
+}
+
+private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
+    var bytesRead: Long = 0
+        private set
+
+    override fun read(): Int {
+        val result = super.read()
+        if (result >= 0) {
+            bytesRead++
+        }
+        return result
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        val result = super.read(buffer, offset, length)
+        if (result > 0) {
+            bytesRead += result.toLong()
+        }
+        return result
+    }
+}
+
+private fun copyWithProgress(
+    input: InputStream,
+    output: OutputStream,
+    onChunk: (Long) -> Unit
+) {
+    val buffer = ByteArray(BUFFER_SIZE)
+    while (true) {
+        ensureNotCancelled()
+        val read = input.read(buffer)
+        if (read <= 0) {
+            break
+        }
+        output.write(buffer, 0, read)
+        onChunk(read.toLong())
+    }
+}
+
+private fun resolveSafeOutputFile(outputDirectory: File, entryName: String): File {
+    val normalizedName = entryName.replace('\\', '/')
+    val candidate = File(outputDirectory, normalizedName)
+    val rootPath = outputDirectory.canonicalFile.toPath()
+    val candidatePath = candidate.canonicalFile.toPath()
+    if (!candidatePath.startsWith(rootPath)) {
+        throw IOException("Archive contains invalid path.")
+    }
+    return candidate
+}
+
+private fun ensureNotCancelled() {
+    if (ExtractionCancellation.isCancellationRequested()) {
+        throw ExtractionCancelledException()
+    }
+}
+
+private class ExtractionCancelledException : RuntimeException()
+
+private object ExtractionCancellation {
+    @Volatile
+    private var cancelRequested: Boolean = false
+
+    fun requestCancel() {
+        cancelRequested = true
+    }
+
+    fun reset() {
+        cancelRequested = false
+    }
+
+    fun isCancellationRequested(): Boolean = cancelRequested
 }
 
 private fun createUniqueExtractionDirectory(rarFile: File): File {

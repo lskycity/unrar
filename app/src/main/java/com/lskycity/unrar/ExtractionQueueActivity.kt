@@ -16,9 +16,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -26,6 +28,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
 import com.lskycity.unrar.ui.theme.UnrarTheme
 import java.io.File
 
@@ -44,7 +48,9 @@ class ExtractionQueueActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExtractionQueueScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     val queueState by ExtractionRepository.queueState.collectAsState()
+    val activeState by ExtractionRepository.state.collectAsState()
 
     Scaffold(
         topBar = {
@@ -88,14 +94,27 @@ private fun ExtractionQueueScreen(onBack: () -> Unit) {
                     item {
                         ExtractionTaskRow(
                             task = task,
-                            status = "Running"
+                            status = "Running",
+                            progress = activeState.progress,
+                            isCancelling = activeState.isCancelling,
+                            onCancel = {
+                                RarExtractionService.cancel(context.applicationContext)
+                            }
                         )
                     }
                 }
                 itemsIndexed(pendingTasks, key = { _, task -> task.id }) { index, task ->
                     ExtractionTaskRow(
                         task = task,
-                        status = "Queued #${index + 1}"
+                        status = "Queued #${index + 1}",
+                        onRemove = {
+                            val removed = ExtractionRepository.removePendingTask(task.id)
+                            if (removed) {
+                                Toast.makeText(context, "Removed from queue.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Task not found in queue.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     )
                 }
             }
@@ -104,7 +123,14 @@ private fun ExtractionQueueScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun ExtractionTaskRow(task: ExtractionTask, status: String) {
+private fun ExtractionTaskRow(
+    task: ExtractionTask,
+    status: String,
+    progress: Float? = null,
+    isCancelling: Boolean = false,
+    onCancel: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null
+) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -115,8 +141,22 @@ private fun ExtractionTaskRow(task: ExtractionTask, status: String) {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = status,
-                    style = MaterialTheme.typography.labelLarge
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f)
                 )
+                onCancel?.let { cancelAction ->
+                    TextButton(
+                        enabled = !isCancelling,
+                        onClick = cancelAction
+                    ) {
+                        Text(if (isCancelling) "Cancelling..." else "Cancel")
+                    }
+                }
+                onRemove?.let { removeAction ->
+                    TextButton(onClick = removeAction) {
+                        Text("Remove")
+                    }
+                }
             }
             Text(
                 text = File(task.archivePath).name,
@@ -130,6 +170,21 @@ private fun ExtractionTaskRow(task: ExtractionTask, status: String) {
                 text = if (task.password.isNullOrEmpty()) "Password: empty" else "Password: set",
                 style = MaterialTheme.typography.bodySmall
             )
+            if (progress != null || isCancelling) {
+                val normalizedProgress = progress?.coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { normalizedProgress ?: 0f },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = if (isCancelling) {
+                        "Cancelling..."
+                    } else {
+                        "${((normalizedProgress ?: 0f) * 100).toInt()}%"
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
         }
     }
 }

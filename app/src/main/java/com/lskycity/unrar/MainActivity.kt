@@ -126,6 +126,7 @@ fun MainScreen() {
     var hasAllFilesAccess by remember { mutableStateOf(hasAllFilesAccessPermission()) }
     var currentPath by rememberSaveable { mutableStateOf(sharedStorageRoot().absolutePath) }
     var refreshToken by remember { mutableStateOf(0) }
+    var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
     val rootPath = remember { sharedStorageRoot().absolutePath }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
@@ -215,7 +216,7 @@ fun MainScreen() {
         AlertDialog(
             onDismissRequest = mainViewModel::dismissExtractionDialog,
             title = {
-                Text(text = "Extract RAR File")
+                Text(text = "Extract Archive File")
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -238,6 +239,39 @@ fun MainScreen() {
             dismissButton = {
                 Button(onClick = mainViewModel::dismissExtractionDialog) {
                     Text(text = "Cancel")
+                }
+            }
+        )
+    }
+
+    pendingPermanentDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingPermanentDelete = null },
+            title = { Text("Permanently Delete") },
+            text = { Text("Delete ${target.name} permanently? This cannot be undone.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val deleted = if (target.isDirectory) {
+                            target.deleteRecursively()
+                        } else {
+                            target.delete()
+                        }
+                        if (deleted) {
+                            refreshToken++
+                            Toast.makeText(context, "${target.name} deleted.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Failed to delete ${target.name}.", Toast.LENGTH_LONG).show()
+                        }
+                        pendingPermanentDelete = null
+                    }
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                Button(onClick = { pendingPermanentDelete = null }) {
+                    Text("Cancel")
                 }
             }
         )
@@ -309,6 +343,9 @@ fun MainScreen() {
                             Toast.LENGTH_LONG
                         ).show()
                     }
+                },
+                onPermanentlyDelete = { file ->
+                    pendingPermanentDelete = file
                 },
                 onRarFileClick = { file ->
                     val archivePath = file.absolutePath
@@ -387,6 +424,7 @@ fun FileBrowserScreen(
     onOpenFile: (File) -> Unit,
     onShareFile: (File) -> Unit,
     onMoveToTrash: (File) -> Unit,
+    onPermanentlyDelete: (File) -> Unit,
     onNavigateUp: (ScrollPosition) -> Unit,
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
@@ -449,6 +487,7 @@ fun FileBrowserScreen(
                                 add(FileRowMenuAction("Share", onShareFile))
                             }
                             add(FileRowMenuAction("Move to Trash", onMoveToTrash))
+                            add(FileRowMenuAction("Permanently Delete", onPermanentlyDelete))
                         }
                         FileEntryRow(
                             file = file,
@@ -456,7 +495,7 @@ fun FileBrowserScreen(
                             onClick = {
                                 if (file.isDirectory) {
                                     onOpenDirectory(file, gridState.toScrollPosition())
-                                } else if (isRarFile(file)) {
+                                } else if (isArchiveFile(file)) {
                                     onRarFileClick(file)
                                 } else {
                                     onOpenFile(file)
@@ -691,7 +730,19 @@ private fun shouldRequestNotificationPermission(context: Context): Boolean {
 
 private fun sharedStorageRoot(): File = Environment.getExternalStorageDirectory()
 
-private fun isRarFile(file: File): Boolean = file.extension.equals("rar", ignoreCase = true)
+private fun isArchiveFile(file: File): Boolean {
+    val lowerName = file.name.lowercase(Locale.US)
+    return lowerName.endsWith(".rar") ||
+        lowerName.endsWith(".zip") ||
+        lowerName.endsWith(".7z") ||
+        lowerName.endsWith(".tar") ||
+        lowerName.endsWith(".tgz") ||
+        lowerName.endsWith(".tar.gz") ||
+        lowerName.endsWith(".tbz2") ||
+        lowerName.endsWith(".tar.bz2") ||
+        lowerName.endsWith(".txz") ||
+        lowerName.endsWith(".tar.xz")
+}
 
 private fun isImageFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
     "jpg",
