@@ -1,0 +1,167 @@
+package com.lskycity.unrar
+
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import java.io.File
+
+fun moveItemToTrashWithToast(
+    context: Context,
+    file: File,
+    onSuccess: () -> Unit
+) {
+    val result = moveItemToTrash(context, file)
+    if (result.isSuccess) {
+        onSuccess()
+        Toast.makeText(context, "${file.name} moved to trash.", Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(
+            context,
+            result.exceptionOrNull()?.message ?: "Failed to move item to trash.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
+fun createFolderWithToast(
+    context: Context,
+    directory: File,
+    name: String,
+    onSuccess: () -> Unit
+): Boolean {
+    val folderName = name.trim()
+    if (!isValidName(folderName)) {
+        Toast.makeText(context, "Invalid folder name.", Toast.LENGTH_SHORT).show()
+        return false
+    }
+    val created = File(directory, folderName).mkdir()
+    if (created) {
+        onSuccess()
+        Toast.makeText(context, "Folder created.", Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(context, "Failed to create folder.", Toast.LENGTH_LONG).show()
+    }
+    return created
+}
+
+fun createTextFileWithToast(
+    context: Context,
+    directory: File,
+    name: String,
+    onSuccess: () -> Unit
+): Boolean {
+    val inputName = name.trim()
+    if (!isValidName(inputName)) {
+        Toast.makeText(context, "Invalid file name.", Toast.LENGTH_SHORT).show()
+        return false
+    }
+    val fileName = if (inputName.contains('.')) inputName else "$inputName.txt"
+    val newFile = File(directory, fileName)
+    val created = runCatching {
+        newFile.createNewFile()
+    }.getOrDefault(false)
+
+    if (created) {
+        onSuccess()
+        Toast.makeText(context, "Text file created.", Toast.LENGTH_SHORT).show()
+        context.startActivity(
+            Intent(context, TextEditorActivity::class.java).apply {
+                putExtra(TextEditorActivity.EXTRA_FILE_PATH, newFile.absolutePath)
+            }
+        )
+    } else {
+        Toast.makeText(
+            context,
+            if (newFile.exists()) "File already exists." else "Failed to create file.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+    return created
+}
+
+fun renameItemWithToast(
+    context: Context,
+    target: File,
+    newNameInput: String,
+    onSuccess: () -> Unit
+): Boolean {
+    val newName = newNameInput.trim()
+    if (!isValidName(newName)) {
+        Toast.makeText(context, "Invalid name.", Toast.LENGTH_SHORT).show()
+        return false
+    }
+    if (newName == target.name) {
+        return true
+    }
+    val parent = target.parentFile
+    if (parent == null || !parent.exists()) {
+        Toast.makeText(context, "Parent folder is unavailable.", Toast.LENGTH_LONG).show()
+        return false
+    }
+    val destination = File(parent, newName)
+    if (destination.exists()) {
+        Toast.makeText(context, "A file/folder with this name already exists.", Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    val renamed = target.renameTo(destination)
+    if (renamed) {
+        onSuccess()
+        Toast.makeText(context, "Renamed successfully.", Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(context, "Failed to rename ${target.name}.", Toast.LENGTH_LONG).show()
+    }
+    return renamed
+}
+
+fun deleteItemPermanentlyWithToast(
+    context: Context,
+    target: File,
+    onSuccess: () -> Unit
+) {
+    val deleted = if (target.isDirectory) {
+        target.deleteRecursively()
+    } else {
+        target.delete()
+    }
+    if (deleted) {
+        onSuccess()
+        Toast.makeText(context, "${target.name} deleted.", Toast.LENGTH_SHORT).show()
+    } else {
+        Toast.makeText(context, "Failed to delete ${target.name}.", Toast.LENGTH_LONG).show()
+    }
+}
+
+fun handleArchiveClick(
+    context: Context,
+    file: File,
+    queueState: ExtractionQueueState,
+    onShowDialog: (String) -> Unit
+) {
+    val archivePath = file.absolutePath
+    val activeTask = queueState.activeTask
+    val queuedPosition = queueState.pendingTasks
+        .indexOfFirst { task -> task.archivePath == archivePath }
+
+    when {
+        activeTask?.archivePath == archivePath -> {
+            Toast.makeText(
+                context,
+                "${file.name} is already extracting.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        queuedPosition >= 0 -> {
+            Toast.makeText(
+                context,
+                "${file.name} is already in queue (#${queuedPosition + 1}).",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        else -> {
+            onShowDialog(archivePath)
+        }
+    }
+}

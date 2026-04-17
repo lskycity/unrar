@@ -1,0 +1,205 @@
+package com.lskycity.unrar
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.pdf.PdfRenderer
+import android.media.ThumbnailUtils
+import android.os.Build
+import android.os.Environment
+import android.os.ParcelFileDescriptor
+import android.provider.Settings
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.format.DateUtils
+import android.text.style.ForegroundColorSpan
+import android.util.Size
+import android.widget.Toast
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
+import java.io.File
+import java.util.Locale
+import android.graphics.Color as AndroidColor
+
+fun hasAllFilesAccessPermission(): Boolean = Environment.isExternalStorageManager()
+
+fun shouldRequestNotificationPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return false
+    }
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS
+    ) != PackageManager.PERMISSION_GRANTED
+}
+
+fun sharedStorageRoot(): File = Environment.getExternalStorageDirectory()
+
+fun isArchiveFile(file: File): Boolean {
+    val lowerName = file.name.lowercase(Locale.US)
+    return lowerName.endsWith(".rar") ||
+        lowerName.endsWith(".zip") ||
+        lowerName.endsWith(".7z") ||
+        lowerName.endsWith(".tar") ||
+        lowerName.endsWith(".tgz") ||
+        lowerName.endsWith(".tar.gz") ||
+        lowerName.endsWith(".tbz2") ||
+        lowerName.endsWith(".tar.bz2") ||
+        lowerName.endsWith(".txz") ||
+        lowerName.endsWith(".tar.xz")
+}
+
+fun isImageFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
+    "jpg",
+    "jpeg",
+    "png",
+    "gif",
+    "bmp",
+    "webp",
+    "heic",
+    "heif"
+)
+
+fun isVideoFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
+    "mp4",
+    "mkv",
+    "avi",
+    "mov",
+    "wmv",
+    "webm",
+    "3gp",
+    "m4v"
+)
+
+fun isPdfFile(file: File): Boolean = file.extension.equals("pdf", ignoreCase = true)
+
+fun isTextFile(file: File): Boolean = file.extension.equals("txt", ignoreCase = true)
+
+fun iconResForFile(file: File): Int {
+    val extension = file.extension.lowercase(Locale.US)
+
+    return when (extension) {
+        in setOf("rar", "zip", "7z", "tar", "gz", "bz2", "xz") -> R.drawable.ic_file_archive
+        in setOf("mp3", "wav", "flac", "aac", "m4a", "ogg") -> R.drawable.ic_file_audio
+        in setOf("mp4", "mkv", "avi", "mov", "wmv", "webm") -> R.drawable.ic_file_video
+        in setOf("pdf", "doc", "docx", "txt", "rtf", "md") -> R.drawable.ic_file_document
+        else -> R.drawable.ic_file_generic
+    }
+}
+
+fun loadImageThumbnail(file: File, targetSize: Int): Bitmap? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        ThumbnailUtils.createImageThumbnail(file, Size(targetSize, targetSize), null)
+    }.getOrNull()
+}
+
+fun loadVideoThumbnail(file: File, targetSize: Int): Bitmap? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        ThumbnailUtils.createVideoThumbnail(file, Size(targetSize, targetSize), null)
+    }.getOrNull()
+}
+
+fun loadPdfThumbnail(file: File, targetSize: Int): Bitmap? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                if (renderer.pageCount <= 0) {
+                    return@use null
+                }
+                renderer.openPage(0).use { page ->
+                    val pageWidth = page.width.coerceAtLeast(1)
+                    val pageHeight = page.height.coerceAtLeast(1)
+                    val scale = targetSize.toFloat() / maxOf(pageWidth, pageHeight).toFloat()
+                    val bitmapWidth = (pageWidth * scale).toInt().coerceAtLeast(1)
+                    val bitmapHeight = (pageHeight * scale).toInt().coerceAtLeast(1)
+                    createBitmap(bitmapWidth, bitmapHeight).also { bitmap ->
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+        }
+    }.getOrNull()
+}
+
+fun formatLastModified(context: Context, lastModifiedMillis: Long): String {
+    if (lastModifiedMillis <= 0L) {
+        return ""
+    }
+    val now = System.currentTimeMillis()
+    if (now >= lastModifiedMillis && now - lastModifiedMillis < DateUtils.DAY_IN_MILLIS) {
+        return DateUtils.getRelativeTimeSpanString(
+            lastModifiedMillis,
+            now,
+            DateUtils.MINUTE_IN_MILLIS
+        ).toString()
+    }
+    return DateUtils.formatDateTime(
+        context,
+        lastModifiedMillis,
+        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME
+    )
+}
+
+fun formatFileSize(sizeInBytes: Long): String {
+    if (sizeInBytes < 1024) {
+        return "$sizeInBytes B"
+    }
+
+    val units = listOf("KB", "MB", "GB")
+    var value = sizeInBytes.toDouble()
+    var unitIndex = -1
+
+    while (value >= 1024 && unitIndex < units.lastIndex) {
+        value /= 1024
+        unitIndex++
+    }
+
+    return String.format(Locale.US, "%.1f %s", value, units[unitIndex])
+}
+
+fun isValidName(name: String): Boolean {
+    if (name.isBlank()) {
+        return false
+    }
+    val invalidChars = setOf('/', '\\')
+    return name.none { it in invalidChars }
+}
+
+fun openAllFilesAccessSettings(context: Context) {
+    val appSettingsIntent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        "package:${context.packageName}".toUri()
+    )
+    val fallbackIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+
+    try {
+        context.startActivity(appSettingsIntent)
+    } catch (_: ActivityNotFoundException) {
+        context.startActivity(fallbackIntent)
+    }
+}
+
+fun showRedToast(context: Context, message: String) {
+    val styledText = SpannableString(message).apply {
+        setSpan(
+            ForegroundColorSpan(AndroidColor.RED),
+            0,
+            length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+    }
+    Toast.makeText(context, styledText, Toast.LENGTH_LONG).show()
+}

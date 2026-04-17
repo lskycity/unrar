@@ -1,0 +1,505 @@
+package com.lskycity.unrar
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Arrangement.spacedBy
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.lskycity.unrar.ui.theme.UnrarTheme
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+@Composable
+fun PermissionRequiredScreen(
+    modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Text(
+            text = "This app needs All files access to browse files and folders on your device.",
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Button(onClick = onOpenSettings) {
+            Text(text = "Grant file access")
+        }
+    }
+}
+
+@Composable
+fun FileBrowserScreen(
+    currentDirectory: File,
+    entries: List<File>,
+    initialScrollPosition: ScrollPosition,
+    onSaveScrollPosition: (ScrollPosition) -> Unit,
+    onOpenDirectory: (File, ScrollPosition) -> Unit,
+    onOpenFile: (File) -> Unit,
+    onShareFile: (File) -> Unit,
+    onMoveToTrash: (File) -> Unit,
+    onCreateFolder: (directory: File, name: String) -> Boolean,
+    onCreateTextFile: (directory: File, name: String) -> Boolean,
+    onPermanentlyDelete: (File) -> Unit,
+    onViewDetail: (File) -> Unit,
+    onRename: (File) -> Unit,
+    onNavigateUp: (ScrollPosition) -> Unit,
+    onRarFileClick: (File) -> Unit,
+    activeExtractionState: ActiveExtractionState,
+    queuePendingCount: Int,
+    onCancelExtraction: () -> Unit,
+    onOpenQueue: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var createMenuExpanded by remember { mutableStateOf(false) }
+    var createRequest by remember { mutableStateOf<CreateRequestType?>(null) }
+    var createNameInput by remember { mutableStateOf("") }
+
+    key(currentDirectory.absolutePath) {
+        val gridState = rememberLazyStaggeredGridState(
+            initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
+            initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
+        )
+
+        DisposableEffect(currentDirectory.absolutePath, gridState) {
+            onDispose {
+                onSaveScrollPosition(gridState.toScrollPosition())
+            }
+        }
+
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Current path: ${currentDirectory.absolutePath}",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            createRequest?.let { requestType ->
+                AlertDialog(
+                    onDismissRequest = {
+                        createRequest = null
+                        createNameInput = ""
+                    },
+                    title = {
+                        Text(
+                            text = if (requestType == CreateRequestType.FOLDER) {
+                                "Create Folder"
+                            } else {
+                                "Create Text File"
+                            }
+                        )
+                    },
+                    text = {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = createNameInput,
+                            onValueChange = { createNameInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Name") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val ok = when (requestType) {
+                                    CreateRequestType.FOLDER -> onCreateFolder(currentDirectory, createNameInput)
+                                    CreateRequestType.TEXT_FILE -> onCreateTextFile(currentDirectory, createNameInput)
+                                }
+                                if (ok) {
+                                    createRequest = null
+                                    createNameInput = ""
+                                }
+                            }
+                        ) {
+                            Text("Create")
+                        }
+                    },
+                    dismissButton = {
+                        Button(
+                            onClick = {
+                                createRequest = null
+                                createNameInput = ""
+                            }
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+            if (activeExtractionState.isRunning) {
+                ActiveExtractionCard(
+                    state = activeExtractionState,
+                    queuePendingCount = queuePendingCount,
+                    onCancel = onCancelExtraction,
+                    onOpenQueue = onOpenQueue
+                )
+            }
+            if (currentDirectory.absolutePath != sharedStorageRoot().absolutePath) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Button(onClick = { onNavigateUp(gridState.toScrollPosition()) }) {
+                        Text(text = "Up")
+                    }
+                    Box {
+                        IconButton(onClick = { createMenuExpanded = true }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_add),
+                                contentDescription = "Create"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = createMenuExpanded,
+                            onDismissRequest = { createMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Create Folder") },
+                                onClick = {
+                                    createMenuExpanded = false
+                                    createRequest = CreateRequestType.FOLDER
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create Text File") },
+                                onClick = {
+                                    createMenuExpanded = false
+                                    createRequest = CreateRequestType.TEXT_FILE
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (entries.isEmpty()) {
+                Text(
+                    text = "No files or folders found here.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            } else {
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Adaptive(minSize = 360.dp),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    verticalItemSpacing = 6.dp,
+                    horizontalArrangement = spacedBy(6.dp)
+                ) {
+                    items(entries, key = { it.absolutePath }) { file ->
+                        val menuActions = buildList {
+                            add(FileRowMenuAction("Detail", onViewDetail))
+                            add(FileRowMenuAction("Rename", onRename))
+                            if (!file.isDirectory) {
+                                add(FileRowMenuAction("Share", onShareFile))
+                            }
+                            add(FileRowMenuAction("Move to Trash", onMoveToTrash))
+                            add(FileRowMenuAction("Permanently Delete", onPermanentlyDelete))
+                        }
+                        FileEntryRow(
+                            file = file,
+                            enabled = true,
+                            onClick = {
+                                if (file.isDirectory) {
+                                    onOpenDirectory(file, gridState.toScrollPosition())
+                                } else if (isArchiveFile(file)) {
+                                    onRarFileClick(file)
+                                } else {
+                                    onOpenFile(file)
+                                }
+                            },
+                            menuActions = menuActions
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActiveExtractionCard(
+    state: ActiveExtractionState,
+    queuePendingCount: Int,
+    onCancel: () -> Unit,
+    onOpenQueue: () -> Unit
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (state.isCancelling) {
+                            "Cancelling ${state.archiveName}..."
+                        } else {
+                            "Extracting ${state.archiveName} in background"
+                        },
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    state.progress?.let { progress ->
+                        Text(
+                            text = "${(progress.coerceIn(0f, 1f) * 100).toInt()}%",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+                if (!state.isCancelling) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (queuePendingCount > 0) {
+                            TextButton(onClick = onOpenQueue) {
+                                Text("Queue ($queuePendingCount)")
+                            }
+                        }
+                        TextButton(onClick = onCancel) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+            LinearProgressIndicator(
+                progress = {
+                    state.progress?.coerceIn(0f, 1f) ?: 0f
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FileEntryRow(
+    file: File,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    menuActions: List<FileRowMenuAction>,
+    secondaryText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var menuExpanded by remember { mutableStateOf(false) }
+    val folderItemCount = remember(file.absolutePath, file.lastModified()) {
+        if (file.isDirectory) {
+            file.listFiles()?.size ?: 0
+        } else {
+            null
+        }
+    }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    enabled = enabled,
+                    onClick = onClick,
+                    onLongClick = { menuExpanded = true }
+                )
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                FileLeadingVisual(file = file)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = file.name.ifBlank { file.absolutePath },
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = if (file.isDirectory) {
+                                "$folderItemCount items"
+                            } else {
+                                formatFileSize(file.length())
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = formatLastModified(context, file.lastModified()),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (!secondaryText.isNullOrBlank()) {
+                        Text(
+                            text = secondaryText,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false }
+        ) {
+            menuActions.forEach { menuAction ->
+                DropdownMenuItem(
+                    text = { Text(menuAction.label) },
+                    onClick = {
+                        menuExpanded = false
+                        menuAction.onClick(file)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun FileLeadingVisual(file: File, modifier: Modifier = Modifier) {
+    val thumbnailBitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
+        value = if (isImageFile(file)) {
+            withContext(Dispatchers.IO) {
+                loadImageThumbnail(file, 96)
+            }
+        } else {
+            null
+        }
+    }
+
+    if (file.isDirectory) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_folder),
+            contentDescription = "Folder",
+            modifier = modifier.size(48.dp),
+            tint = Color.Unspecified
+        )
+        return
+    }
+
+    if (thumbnailBitmap != null) {
+        Image(
+            bitmap = thumbnailBitmap!!.asImageBitmap(),
+            contentDescription = "Image thumbnail",
+            modifier = modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(8.dp))
+        )
+        return
+    }
+
+    Icon(
+        painter = painterResource(id = iconResForFile(file)),
+        contentDescription = "File",
+        modifier = modifier.size(48.dp),
+        tint = Color.Unspecified
+    )
+}
+
+@Composable
+fun OnResume(onResume: () -> Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnResume by rememberUpdatedState(onResume)
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                currentOnResume()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+}
+
+data class ScrollPosition(
+    val firstVisibleItemIndex: Int = 0,
+    val firstVisibleItemScrollOffset: Int = 0
+)
+
+data class FileRowMenuAction(
+    val label: String,
+    val onClick: (File) -> Unit
+)
+
+private enum class CreateRequestType {
+    FOLDER,
+    TEXT_FILE
+}
+
+private fun LazyStaggeredGridState.toScrollPosition(): ScrollPosition {
+    return ScrollPosition(
+        firstVisibleItemIndex = firstVisibleItemIndex,
+        firstVisibleItemScrollOffset = firstVisibleItemScrollOffset
+    )
+}
+
+@Preview(showBackground = true)
+@Composable
+fun PermissionRequiredPreview() {
+    UnrarTheme {
+        PermissionRequiredScreen(onOpenSettings = {})
+    }
+}
