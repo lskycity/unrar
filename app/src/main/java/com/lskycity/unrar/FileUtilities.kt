@@ -79,6 +79,40 @@ fun isPdfFile(file: File): Boolean = file.extension.equals("pdf", ignoreCase = t
 
 fun isTextFile(file: File): Boolean = file.extension.equals("txt", ignoreCase = true)
 
+private val TEXT_EXTENSIONS = setOf(
+    "txt", "log", "md", "markdown", "json", "xml", "yaml", "yml",
+    "ini", "cfg", "conf", "properties", "toml", "csv", "tsv",
+    "kt", "kts", "java", "groovy", "gradle",
+    "c", "h", "cpp", "cc", "cxx", "hpp",
+    "py", "js", "jsx", "ts", "tsx",
+    "html", "htm", "css", "scss",
+    "sh", "bash", "zsh", "bat", "ps1",
+    "go", "rs", "swift", "rb", "php", "sql"
+)
+
+private val TEXT_FILE_NAMES = setOf(
+    "readme",
+    "license",
+    "changelog",
+    "makefile",
+    "dockerfile",
+    ".gitignore",
+    ".gitattributes",
+    ".editorconfig"
+)
+
+fun isTextLikeFile(file: File): Boolean {
+    if (!file.isFile) {
+        return false
+    }
+    val lowerName = file.name.lowercase(Locale.US)
+    if (lowerName in TEXT_FILE_NAMES) {
+        return true
+    }
+    val extension = file.extension.lowercase(Locale.US)
+    return extension in TEXT_EXTENSIONS
+}
+
 fun iconResForFile(file: File): Int {
     val extension = file.extension.lowercase(Locale.US)
 

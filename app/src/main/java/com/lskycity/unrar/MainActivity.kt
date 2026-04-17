@@ -263,7 +263,7 @@ fun MainScreen() {
                 },
                 onOpenFile = { file ->
                     val openTxtWithEditor = AppSettings.isOpenTxtWithEditorEnabled(context)
-                    if (isTextFile(file) && openTxtWithEditor) {
+                    if (isTextLikeFile(file) && openTxtWithEditor) {
                         context.startActivity(
                             Intent(context, TextEditorActivity::class.java).apply {
                                 putExtra(TextEditorActivity.EXTRA_FILE_PATH, file.absolutePath)
