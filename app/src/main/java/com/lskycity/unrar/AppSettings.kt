@@ -1,6 +1,7 @@
 package com.lskycity.unrar
 
 import android.content.Context
+import androidx.core.content.edit
 
 object AppSettings {
     private const val PREFS_NAME = "unrar_settings"
@@ -15,9 +16,9 @@ object AppSettings {
 
     fun setKeepScreenOnEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_KEEP_SCREEN_ON, enabled)
-            .apply()
+            .edit {
+                putBoolean(KEY_KEEP_SCREEN_ON, enabled)
+            }
     }
 
     fun isShowHiddenItemsEnabled(context: Context): Boolean {
@@ -27,9 +28,9 @@ object AppSettings {
 
     fun setShowHiddenItemsEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_SHOW_HIDDEN_ITEMS, enabled)
-            .apply()
+            .edit {
+                putBoolean(KEY_SHOW_HIDDEN_ITEMS, enabled)
+            }
     }
 
     fun isOpenTxtWithEditorEnabled(context: Context): Boolean {
@@ -39,8 +40,8 @@ object AppSettings {
 
     fun setOpenTxtWithEditorEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_OPEN_TXT_WITH_EDITOR, enabled)
-            .apply()
+            .edit {
+                putBoolean(KEY_OPEN_TXT_WITH_EDITOR, enabled)
+            }
     }
 }
