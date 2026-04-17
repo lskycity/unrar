@@ -137,6 +137,8 @@ fun MainScreen() {
     var refreshToken by remember { mutableStateOf(0) }
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
     var pendingDetailFile by remember { mutableStateOf<File?>(null) }
+    var pendingRenameFile by remember { mutableStateOf<File?>(null) }
+    var renameNameInput by remember { mutableStateOf("") }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
     val rootPath = remember { sharedStorageRoot().absolutePath }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
@@ -298,6 +300,73 @@ fun MainScreen() {
         }
     }
 
+    pendingRenameFile?.let { target ->
+        AlertDialog(
+            onDismissRequest = {
+                pendingRenameFile = null
+                renameNameInput = ""
+            },
+            title = { Text("Rename") },
+            text = {
+                OutlinedTextField(
+                    value = renameNameInput,
+                    onValueChange = { renameNameInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("New name") },
+                    singleLine = true
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val newName = renameNameInput.trim()
+                        if (!isValidName(newName)) {
+                            Toast.makeText(context, "Invalid name.", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
+                        if (newName == target.name) {
+                            pendingRenameFile = null
+                            renameNameInput = ""
+                            return@Button
+                        }
+                        val parent = target.parentFile
+                        if (parent == null || !parent.exists()) {
+                            Toast.makeText(context, "Parent folder is unavailable.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+                        val destination = File(parent, newName)
+                        if (destination.exists()) {
+                            Toast.makeText(context, "A file/folder with this name already exists.", Toast.LENGTH_LONG).show()
+                            return@Button
+                        }
+
+                        val renamed = target.renameTo(destination)
+                        if (renamed) {
+                            refreshToken++
+                            Toast.makeText(context, "Renamed successfully.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Failed to rename ${target.name}.", Toast.LENGTH_LONG).show()
+                        }
+                        pendingRenameFile = null
+                        renameNameInput = ""
+                    }
+                ) {
+                    Text("Rename")
+                }
+            },
+            dismissButton = {
+                Button(
+                    onClick = {
+                        pendingRenameFile = null
+                        renameNameInput = ""
+                    }
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -426,6 +495,10 @@ fun MainScreen() {
                 onViewDetail = { file ->
                     pendingDetailFile = file
                 },
+                onRename = { file ->
+                    pendingRenameFile = file
+                    renameNameInput = file.name
+                },
                 onRarFileClick = { file ->
                     val archivePath = file.absolutePath
                     val activeTask = extractionQueueState.activeTask
@@ -507,6 +580,7 @@ fun FileBrowserScreen(
     onCreateTextFile: (directory: File, name: String) -> Boolean,
     onPermanentlyDelete: (File) -> Unit,
     onViewDetail: (File) -> Unit,
+    onRename: (File) -> Unit,
     onNavigateUp: (ScrollPosition) -> Unit,
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
@@ -654,6 +728,7 @@ fun FileBrowserScreen(
                     items(entries, key = { it.absolutePath }) { file ->
                         val menuActions = buildList {
                             add(FileRowMenuAction("Detail", onViewDetail))
+                            add(FileRowMenuAction("Rename", onRename))
                             if (!file.isDirectory) {
                                 add(FileRowMenuAction("Share", onShareFile))
                             }
