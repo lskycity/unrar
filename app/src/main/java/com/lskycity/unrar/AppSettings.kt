@@ -6,6 +6,7 @@ object AppSettings {
     private const val PREFS_NAME = "unrar_settings"
     private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
     private const val KEY_SHOW_HIDDEN_ITEMS = "show_hidden_items"
+    private const val KEY_OPEN_TXT_WITH_EDITOR = "open_txt_with_editor"
 
     fun isKeepScreenOnEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -28,6 +29,18 @@ object AppSettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_SHOW_HIDDEN_ITEMS, enabled)
+            .apply()
+    }
+
+    fun isOpenTxtWithEditorEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_OPEN_TXT_WITH_EDITOR, true)
+    }
+
+    fun setOpenTxtWithEditorEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OPEN_TXT_WITH_EDITOR, enabled)
             .apply()
     }
 }

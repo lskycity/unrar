@@ -6,13 +6,17 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.Settings
+import android.graphics.pdf.PdfRenderer
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -52,10 +56,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -127,6 +133,7 @@ fun MainScreen() {
     var currentPath by rememberSaveable { mutableStateOf(sharedStorageRoot().absolutePath) }
     var refreshToken by remember { mutableStateOf(0) }
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
+    var pendingDetailFile by remember { mutableStateOf<File?>(null) }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
     val rootPath = remember { sharedStorageRoot().absolutePath }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
@@ -146,6 +153,7 @@ fun MainScreen() {
     OnResume {
         hasAllFilesAccess = hasAllFilesAccessPermission()
         showHiddenItems = AppSettings.isShowHiddenItemsEnabled(context)
+        refreshToken++
         (context as? ComponentActivity)?.applyKeepScreenOnPreference()
         if (!File(currentPath).exists()) {
             currentPath = rootPath
@@ -277,6 +285,16 @@ fun MainScreen() {
         )
     }
 
+    pendingDetailFile?.let { target ->
+        val detailSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { pendingDetailFile = null },
+            sheetState = detailSheetState
+        ) {
+            FileDetailSheetContent(file = target)
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -329,7 +347,18 @@ fun MainScreen() {
                     scrollPositions[currentPath] = position
                     currentPath = directory.absolutePath
                 },
-                onOpenFile = { file -> openFileWithExternalApp(context, file) },
+                onOpenFile = { file ->
+                    val openTxtWithEditor = AppSettings.isOpenTxtWithEditorEnabled(context)
+                    if (isTextFile(file) && openTxtWithEditor) {
+                        context.startActivity(
+                            Intent(context, TextEditorActivity::class.java).apply {
+                                putExtra(TextEditorActivity.EXTRA_FILE_PATH, file.absolutePath)
+                            }
+                        )
+                    } else {
+                        openFileWithExternalApp(context, file)
+                    }
+                },
                 onShareFile = { file -> shareFile(context, file) },
                 onMoveToTrash = { file ->
                     val result = moveItemToTrash(context, file)
@@ -344,8 +373,55 @@ fun MainScreen() {
                         ).show()
                     }
                 },
+                onCreateFolder = { directory, name ->
+                    val folderName = name.trim()
+                    if (!isValidName(folderName)) {
+                        Toast.makeText(context, "Invalid folder name.", Toast.LENGTH_SHORT).show()
+                        return@FileBrowserScreen false
+                    }
+                    val created = File(directory, folderName).mkdir()
+                    if (created) {
+                        refreshToken++
+                        Toast.makeText(context, "Folder created.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Failed to create folder.", Toast.LENGTH_LONG).show()
+                    }
+                    created
+                },
+                onCreateTextFile = { directory, name ->
+                    val inputName = name.trim()
+                    if (!isValidName(inputName)) {
+                        Toast.makeText(context, "Invalid file name.", Toast.LENGTH_SHORT).show()
+                        return@FileBrowserScreen false
+                    }
+                    val fileName = if (inputName.contains('.')) inputName else "$inputName.txt"
+                    val newFile = File(directory, fileName)
+                    val created = runCatching {
+                        newFile.createNewFile()
+                    }.getOrDefault(false)
+
+                    if (created) {
+                        refreshToken++
+                        Toast.makeText(context, "Text file created.", Toast.LENGTH_SHORT).show()
+                        context.startActivity(
+                            Intent(context, TextEditorActivity::class.java).apply {
+                                putExtra(TextEditorActivity.EXTRA_FILE_PATH, newFile.absolutePath)
+                            }
+                        )
+                    } else {
+                        Toast.makeText(
+                            context,
+                            if (newFile.exists()) "File already exists." else "Failed to create file.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    created
+                },
                 onPermanentlyDelete = { file ->
                     pendingPermanentDelete = file
+                },
+                onViewDetail = { file ->
+                    pendingDetailFile = file
                 },
                 onRarFileClick = { file ->
                     val archivePath = file.absolutePath
@@ -424,7 +500,10 @@ fun FileBrowserScreen(
     onOpenFile: (File) -> Unit,
     onShareFile: (File) -> Unit,
     onMoveToTrash: (File) -> Unit,
+    onCreateFolder: (directory: File, name: String) -> Boolean,
+    onCreateTextFile: (directory: File, name: String) -> Boolean,
     onPermanentlyDelete: (File) -> Unit,
+    onViewDetail: (File) -> Unit,
     onNavigateUp: (ScrollPosition) -> Unit,
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
@@ -433,6 +512,10 @@ fun FileBrowserScreen(
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var createMenuExpanded by remember { mutableStateOf(false) }
+    var createRequest by remember { mutableStateOf<CreateRequestType?>(null) }
+    var createNameInput by remember { mutableStateOf("") }
+
     key(currentDirectory.absolutePath) {
         val gridState = rememberLazyGridState(
             initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
@@ -455,6 +538,58 @@ fun FileBrowserScreen(
                 text = "Current path: ${currentDirectory.absolutePath}",
                 style = MaterialTheme.typography.bodyMedium
             )
+            createRequest?.let { requestType ->
+                AlertDialog(
+                    onDismissRequest = {
+                        createRequest = null
+                        createNameInput = ""
+                    },
+                    title = {
+                        Text(
+                            text = if (requestType == CreateRequestType.FOLDER) {
+                                "Create Folder"
+                            } else {
+                                "Create Text File"
+                            }
+                        )
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = createNameInput,
+                            onValueChange = { createNameInput = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Name") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val ok = when (requestType) {
+                                    CreateRequestType.FOLDER -> onCreateFolder(currentDirectory, createNameInput)
+                                    CreateRequestType.TEXT_FILE -> onCreateTextFile(currentDirectory, createNameInput)
+                                }
+                                if (ok) {
+                                    createRequest = null
+                                    createNameInput = ""
+                                }
+                            }
+                        ) {
+                            Text("Create")
+                        }
+                    },
+                    dismissButton = {
+                        Button(
+                            onClick = {
+                                createRequest = null
+                                createNameInput = ""
+                            }
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
             if (activeExtractionState.isRunning) {
                 ActiveExtractionCard(
                     state = activeExtractionState,
@@ -464,8 +599,40 @@ fun FileBrowserScreen(
                 )
             }
             if (currentDirectory.absolutePath != sharedStorageRoot().absolutePath) {
-                Button(onClick = { onNavigateUp(gridState.toScrollPosition()) }) {
-                    Text(text = "Up")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Button(onClick = { onNavigateUp(gridState.toScrollPosition()) }) {
+                        Text(text = "Up")
+                    }
+                    Box {
+                        IconButton(onClick = { createMenuExpanded = true }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_add),
+                                contentDescription = "Create"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = createMenuExpanded,
+                            onDismissRequest = { createMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Create Folder") },
+                                onClick = {
+                                    createMenuExpanded = false
+                                    createRequest = CreateRequestType.FOLDER
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Create Text File") },
+                                onClick = {
+                                    createMenuExpanded = false
+                                    createRequest = CreateRequestType.TEXT_FILE
+                                }
+                            )
+                        }
+                    }
                 }
             }
             if (entries.isEmpty()) {
@@ -483,6 +650,7 @@ fun FileBrowserScreen(
                 ) {
                     items(entries, key = { it.absolutePath }) { file ->
                         val menuActions = buildList {
+                            add(FileRowMenuAction("Detail", onViewDetail))
                             if (!file.isDirectory) {
                                 add(FileRowMenuAction("Share", onShareFile))
                             }
@@ -507,6 +675,115 @@ fun FileBrowserScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FileDetailSheetContent(file: File) {
+    val details by produceState<FileDetailInfo?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
+        value = withContext(Dispatchers.IO) {
+            createFileDetailInfo(file)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Detail",
+            style = MaterialTheme.typography.titleMedium
+        )
+        if (details == null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text("Loading...")
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                DetailTypeVisual(file = file, modifier = Modifier.size(56.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = details!!.typeText,
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = details!!.name,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+            DetailRow(label = "Type", value = details!!.typeText)
+            DetailRow(label = "Name", value = details!!.name)
+            DetailRow(label = "Size", value = details!!.sizeText)
+            DetailRow(label = "Last Modified", value = details!!.lastModifiedText)
+            DetailRow(label = "Path", value = details!!.path)
+            details!!.childCountText?.let { childCount ->
+                DetailRow(label = "Child Count", value = childCount)
+            }
+            details!!.resolutionText?.let { resolution ->
+                DetailRow(label = "Resolution", value = resolution)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailTypeVisual(file: File, modifier: Modifier = Modifier) {
+    val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
+        value = withContext(Dispatchers.IO) {
+            when {
+                isImageFile(file) -> loadImageThumbnail(file, 128)
+                isVideoFile(file) -> loadVideoThumbnail(file, 128)
+                isPdfFile(file) -> loadPdfThumbnail(file, 128)
+                else -> null
+            }
+        }
+    }
+
+    if (thumbnailBitmap != null) {
+        Image(
+            bitmap = thumbnailBitmap!!.asImageBitmap(),
+            contentDescription = "Type thumbnail",
+            modifier = modifier.clip(RoundedCornerShape(8.dp))
+        )
+        return
+    }
+
+    if (file.isDirectory) {
+        Icon(
+            painter = painterResource(id = R.drawable.ic_folder),
+            contentDescription = "Folder",
+            modifier = modifier,
+            tint = Color.Unspecified
+        )
+        return
+    }
+
+    Icon(
+        painter = painterResource(id = iconResForFile(file)),
+        contentDescription = "File type",
+        modifier = modifier,
+        tint = Color.Unspecified
+    )
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium
+        )
     }
 }
 
@@ -755,6 +1032,20 @@ private fun isImageFile(file: File): Boolean = file.extension.lowercase(Locale.U
     "heif"
 )
 
+private fun isVideoFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
+    "mp4",
+    "mkv",
+    "avi",
+    "mov",
+    "wmv",
+    "webm",
+    "3gp",
+    "m4v"
+)
+
+private fun isPdfFile(file: File): Boolean = file.extension.equals("pdf", ignoreCase = true)
+private fun isTextFile(file: File): Boolean = file.extension.equals("txt", ignoreCase = true)
+
 private fun iconResForFile(file: File): Int {
     val extension = file.extension.lowercase(Locale.US)
 
@@ -822,6 +1113,14 @@ private fun formatFileSize(sizeInBytes: Long): String {
     return String.format(Locale.US, "%.1f %s", value, units[unitIndex])
 }
 
+private fun isValidName(name: String): Boolean {
+    if (name.isBlank()) {
+        return false
+    }
+    val invalidChars = setOf('/', '\\')
+    return name.none { it in invalidChars }
+}
+
 data class ScrollPosition(
     val firstVisibleItemIndex: Int = 0,
     val firstVisibleItemScrollOffset: Int = 0
@@ -832,6 +1131,11 @@ data class FileRowMenuAction(
     val onClick: (File) -> Unit
 )
 
+private enum class CreateRequestType {
+    FOLDER,
+    TEXT_FILE
+}
+
 private fun LazyGridState.toScrollPosition(): ScrollPosition {
     return ScrollPosition(
         firstVisibleItemIndex = firstVisibleItemIndex,
@@ -841,6 +1145,138 @@ private fun LazyGridState.toScrollPosition(): ScrollPosition {
 
 private val MONTH_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M-d HH:mm")
 private val YEAR_MONTH_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yy-M-d HH:mm")
+private val FILE_DETAIL_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+
+private data class FileDetailInfo(
+    val typeText: String,
+    val name: String,
+    val sizeText: String,
+    val lastModifiedText: String,
+    val path: String,
+    val childCountText: String? = null,
+    val resolutionText: String? = null
+)
+
+private fun createFileDetailInfo(file: File): FileDetailInfo {
+    val sizeText = if (file.isDirectory) {
+        "--"
+    } else {
+        formatFileSize(file.length())
+    }
+    val childCountText = if (file.isDirectory) {
+        "${file.listFiles()?.size ?: 0}"
+    } else {
+        null
+    }
+    val resolutionText = when {
+        isImageFile(file) -> loadImageResolution(file)
+        isVideoFile(file) -> loadVideoResolution(file)
+        else -> null
+    }
+
+    return FileDetailInfo(
+        typeText = resolveFileTypeText(file),
+        name = file.name.ifBlank { file.absolutePath },
+        sizeText = sizeText,
+        lastModifiedText = formatAbsoluteDateTime(file.lastModified()),
+        path = file.absolutePath,
+        childCountText = childCountText,
+        resolutionText = resolutionText
+    )
+}
+
+private fun resolveFileTypeText(file: File): String {
+    if (file.isDirectory) {
+        return "Folder"
+    }
+    return when {
+        isImageFile(file) -> "Image"
+        isVideoFile(file) -> "Video"
+        isPdfFile(file) -> "PDF"
+        isArchiveFile(file) -> "Archive"
+        else -> "File"
+    }
+}
+
+private fun formatAbsoluteDateTime(lastModifiedMillis: Long): String {
+    if (lastModifiedMillis <= 0L) {
+        return "--"
+    }
+    val dateTime = LocalDateTime.ofInstant(
+        Instant.ofEpochMilli(lastModifiedMillis),
+        ZoneId.systemDefault()
+    )
+    return dateTime.format(FILE_DETAIL_TIME_FORMATTER)
+}
+
+private fun loadImageResolution(file: File): String? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    val options = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+    }
+    BitmapFactory.decodeFile(file.absolutePath, options)
+    if (options.outWidth <= 0 || options.outHeight <= 0) {
+        return null
+    }
+    return "${options.outWidth} x ${options.outHeight}"
+}
+
+private fun loadVideoResolution(file: File): String? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            if (width != null && height != null && width > 0 && height > 0) {
+                "$width x $height"
+            } else {
+                null
+            }
+        } finally {
+            retriever.release()
+        }
+    }.getOrNull()
+}
+
+private fun loadVideoThumbnail(file: File, targetSize: Int): Bitmap? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        ThumbnailUtils.createVideoThumbnail(file, Size(targetSize, targetSize), null)
+    }.getOrNull()
+}
+
+private fun loadPdfThumbnail(file: File, targetSize: Int): Bitmap? {
+    if (!file.exists() || !file.isFile) {
+        return null
+    }
+    return runCatching {
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            PdfRenderer(descriptor).use { renderer ->
+                if (renderer.pageCount <= 0) {
+                    return@use null
+                }
+                renderer.openPage(0).use { page ->
+                    val pageWidth = page.width.coerceAtLeast(1)
+                    val pageHeight = page.height.coerceAtLeast(1)
+                    val scale = targetSize.toFloat() / maxOf(pageWidth, pageHeight).toFloat()
+                    val bitmapWidth = (pageWidth * scale).toInt().coerceAtLeast(1)
+                    val bitmapHeight = (pageHeight * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createBitmap(bitmapWidth, bitmapHeight, Bitmap.Config.ARGB_8888).also { bitmap ->
+                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+        }
+    }.getOrNull()
+}
 
 class MainViewModel : ViewModel() {
     private val _extractionDialogState = MutableStateFlow(ExtractionDialogState())

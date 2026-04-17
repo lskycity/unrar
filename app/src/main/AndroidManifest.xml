@@ -38,6 +38,12 @@
             android:theme="@style/Theme.Unrar" />
 
         <activity
+            android:name=".TextEditorActivity"
+            android:exported="false"
+            android:label="Text Editor"
+            android:theme="@style/Theme.Unrar" />
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"

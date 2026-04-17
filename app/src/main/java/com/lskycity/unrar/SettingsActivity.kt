@@ -57,6 +57,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     var showHiddenItems by rememberSaveable {
         mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context))
     }
+    var openTxtWithEditor by rememberSaveable {
+        mutableStateOf(AppSettings.isOpenTxtWithEditorEnabled(context))
+    }
 
     Scaffold(
         topBar = {
@@ -97,6 +100,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onCheckedChange = { enabled ->
                     showHiddenItems = enabled
                     AppSettings.setShowHiddenItemsEnabled(context, enabled)
+                }
+            )
+            SettingSwitchRow(
+                title = "Use Built-in TXT Editor",
+                summary = "Open .txt files with the app editor. Turn off to use system/third-party apps.",
+                checked = openTxtWithEditor,
+                onCheckedChange = { enabled ->
+                    openTxtWithEditor = enabled
+                    AppSettings.setOpenTxtWithEditorEnabled(context, enabled)
                 }
             )
         }
