@@ -17,6 +17,7 @@ import android.os.Environment
 import android.os.ParcelFileDescriptor
 import android.provider.Settings
 import android.graphics.pdf.PdfRenderer
+import android.text.format.DateUtils
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -38,14 +39,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement.spacedBy
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,7 +96,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lskycity.unrar.ui.theme.UnrarTheme
 import java.io.File
-import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -517,7 +520,7 @@ fun FileBrowserScreen(
     var createNameInput by remember { mutableStateOf("") }
 
     key(currentDirectory.absolutePath) {
-        val gridState = rememberLazyGridState(
+        val gridState = rememberLazyStaggeredGridState(
             initialFirstVisibleItemIndex = initialScrollPosition.firstVisibleItemIndex,
             initialFirstVisibleItemScrollOffset = initialScrollPosition.firstVisibleItemScrollOffset
         )
@@ -641,12 +644,12 @@ fun FileBrowserScreen(
                     style = MaterialTheme.typography.bodyMedium
                 )
             } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 280.dp),
+                LazyVerticalStaggeredGrid(
+                    columns = StaggeredGridCells.Adaptive(minSize = 360.dp),
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
+                    verticalItemSpacing = 6.dp,
                     horizontalArrangement = spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     items(entries, key = { it.absolutePath }) { file ->
                         val menuActions = buildList {
@@ -689,6 +692,8 @@ private fun FileDetailSheetContent(file: File) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -706,21 +711,13 @@ private fun FileDetailSheetContent(file: File) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                DetailTypeVisual(file = file, modifier = Modifier.size(56.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = details!!.typeText,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                    Text(
-                        text = details!!.name,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+                DetailTypeVisual(file = file, modifier = Modifier.size(128.dp))
             }
-            DetailRow(label = "Type", value = details!!.typeText)
             DetailRow(label = "Name", value = details!!.name)
-            DetailRow(label = "Size", value = details!!.sizeText)
+            DetailRow(label = "Type", value = details!!.typeText)
+            if (!file.isDirectory) {
+                DetailRow(label = "Size", value = details!!.sizeText)
+            }
             DetailRow(label = "Last Modified", value = details!!.lastModifiedText)
             DetailRow(label = "Path", value = details!!.path)
             details!!.childCountText?.let { childCount ->
@@ -738,9 +735,9 @@ private fun DetailTypeVisual(file: File, modifier: Modifier = Modifier) {
     val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
         value = withContext(Dispatchers.IO) {
             when {
-                isImageFile(file) -> loadImageThumbnail(file, 128)
-                isVideoFile(file) -> loadVideoThumbnail(file, 128)
-                isPdfFile(file) -> loadPdfThumbnail(file, 128)
+                isImageFile(file) -> loadImageThumbnail(file, 256)
+                isVideoFile(file) -> loadVideoThumbnail(file, 256)
+                isPdfFile(file) -> loadPdfThumbnail(file, 256)
                 else -> null
             }
         }
@@ -752,25 +749,22 @@ private fun DetailTypeVisual(file: File, modifier: Modifier = Modifier) {
             contentDescription = "Type thumbnail",
             modifier = modifier.clip(RoundedCornerShape(8.dp))
         )
-        return
-    }
-
-    if (file.isDirectory) {
+    } else if (file.isDirectory) {
         Icon(
             painter = painterResource(id = R.drawable.ic_folder),
             contentDescription = "Folder",
             modifier = modifier,
             tint = Color.Unspecified
         )
-        return
+    } else {
+        Icon(
+            painter = painterResource(id = iconResForFile(file)),
+            contentDescription = "File type",
+            modifier = modifier,
+            tint = Color.Unspecified
+        )
     }
 
-    Icon(
-        painter = painterResource(id = iconResForFile(file)),
-        contentDescription = "File type",
-        modifier = modifier,
-        tint = Color.Unspecified
-    )
 }
 
 @Composable
@@ -858,6 +852,7 @@ fun FileEntryRow(
     secondaryText: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var menuExpanded by remember { mutableStateOf(false) }
     val folderItemCount = remember(file.absolutePath, file.lastModified()) {
         if (file.isDirectory) {
@@ -903,7 +898,7 @@ fun FileEntryRow(
                             modifier = Modifier.weight(1f)
                         )
                         Text(
-                            text = formatLastModified(file.lastModified()),
+                            text = formatLastModified(context, file.lastModified()),
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -1068,32 +1063,23 @@ private fun loadImageThumbnail(file: File, targetSize: Int): Bitmap? {
     }.getOrNull()
 }
 
-private fun formatLastModified(lastModifiedMillis: Long): String {
+private fun formatLastModified(context: Context, lastModifiedMillis: Long): String {
     if (lastModifiedMillis <= 0L) {
         return ""
     }
-
-    val zoneId = ZoneId.systemDefault()
-    val now = Instant.now()
-    val modifiedInstant = Instant.ofEpochMilli(lastModifiedMillis)
-    val duration = Duration.between(modifiedInstant, now)
-    if (!duration.isNegative && duration < Duration.ofDays(1)) {
-        val hours = duration.toHours()
-        if (hours >= 1) {
-            return "$hours hours ago"
-        }
-        val minutes = duration.toMinutes().coerceAtLeast(1)
-        return "$minutes minutes ago"
+    val now = System.currentTimeMillis()
+    if (now >= lastModifiedMillis && now - lastModifiedMillis < DateUtils.DAY_IN_MILLIS) {
+        return DateUtils.getRelativeTimeSpanString(
+            lastModifiedMillis,
+            now,
+            DateUtils.MINUTE_IN_MILLIS
+        ).toString()
     }
-
-    val modifiedDateTime = LocalDateTime.ofInstant(modifiedInstant, zoneId)
-    val nowDateTime = LocalDateTime.ofInstant(now, zoneId)
-    val formatter = if (modifiedDateTime.year == nowDateTime.year) {
-        MONTH_DAY_TIME_FORMATTER
-    } else {
-        YEAR_MONTH_DAY_TIME_FORMATTER
-    }
-    return modifiedDateTime.format(formatter)
+    return DateUtils.formatDateTime(
+        context,
+        lastModifiedMillis,
+        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME
+    )
 }
 
 private fun formatFileSize(sizeInBytes: Long): String {
@@ -1136,15 +1122,13 @@ private enum class CreateRequestType {
     TEXT_FILE
 }
 
-private fun LazyGridState.toScrollPosition(): ScrollPosition {
+private fun LazyStaggeredGridState.toScrollPosition(): ScrollPosition {
     return ScrollPosition(
         firstVisibleItemIndex = firstVisibleItemIndex,
         firstVisibleItemScrollOffset = firstVisibleItemScrollOffset
     )
 }
 
-private val MONTH_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("M-d HH:mm")
-private val YEAR_MONTH_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yy-M-d HH:mm")
 private val FILE_DETAIL_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
 private data class FileDetailInfo(
