@@ -2,8 +2,10 @@ package com.lskycity.unrar
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
 import android.media.MediaScannerConnection
+import android.os.Build
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
@@ -21,7 +23,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.background
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,11 +57,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.lskycity.unrar.ui.theme.UnrarTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.min
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 class PdfViewerActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -140,11 +141,23 @@ private class PdfDocument private constructor(
     }
 
     companion object {
-        fun open(file: File): Result<PdfDocument> {
+        fun open(file: File, password: String?): Result<PdfDocument> {
             return runCatching {
                 val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(descriptor)
-                PdfDocument(descriptor, renderer)
+                try {
+                    val renderer = if (Build.VERSION.SDK_INT >= 35 && !password.isNullOrEmpty()) {
+                        val params = LoadParams.Builder()
+                            .setPassword(password)
+                            .build()
+                        PdfRenderer(descriptor, params)
+                    } else {
+                        PdfRenderer(descriptor)
+                    }
+                    PdfDocument(descriptor, renderer)
+                } catch (error: Throwable) {
+                    descriptor.close()
+                    throw error
+                }
             }
         }
     }
@@ -158,8 +171,15 @@ private fun PdfViewerScreen(
     onOpenExternal: () -> Unit
 ) {
     val context = LocalContext.current
-    val documentResult = remember(file.absolutePath, file.lastModified()) { PdfDocument.open(file) }
+    var openAttempt by rememberSaveable(file.absolutePath) { mutableStateOf(0) }
+    var password by rememberSaveable(file.absolutePath) { mutableStateOf("") }
+    var showPasswordDialog by rememberSaveable(file.absolutePath) { mutableStateOf(false) }
+    var passwordInput by rememberSaveable(file.absolutePath) { mutableStateOf("") }
+    val documentResult = remember(file.absolutePath, file.lastModified(), openAttempt, password) {
+        PdfDocument.open(file, password.ifBlank { null })
+    }
     val document = documentResult.getOrNull()
+    val supportsPdfPassword = remember { Build.VERSION.SDK_INT >= 35 }
     val hasMultiplePages = (document?.pageCount ?: 0) > 1
     val bitmapCache = remember(file.absolutePath) {
         val cacheSizeKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
@@ -293,6 +313,36 @@ private fun PdfViewerScreen(
         }
     ) { innerPadding ->
         if (document == null) {
+            if (showPasswordDialog && supportsPdfPassword) {
+                AlertDialog(
+                    onDismissRequest = { showPasswordDialog = false },
+                    title = { Text("Open Password PDF") },
+                    text = {
+                        OutlinedTextField(
+                            value = passwordInput,
+                            onValueChange = { passwordInput = it },
+                            label = { Text("Password") },
+                            singleLine = true
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                password = passwordInput
+                                showPasswordDialog = false
+                                openAttempt++
+                            }
+                        ) {
+                            Text("Open")
+                        }
+                    },
+                    dismissButton = {
+                        Button(onClick = { showPasswordDialog = false }) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -307,6 +357,22 @@ private fun PdfViewerScreen(
                 )
                 Button(onClick = onOpenExternal) {
                     Text("Open with another app")
+                }
+                if (supportsPdfPassword) {
+                    Button(
+                        onClick = {
+                            passwordInput = ""
+                            showPasswordDialog = true
+                        }
+                    ) {
+                        Text("Enter password")
+                    }
+                } else {
+                    Text(
+                        text = "Password-protected PDF in-app open needs Android 15 or above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 }
             }
             return@Scaffold
