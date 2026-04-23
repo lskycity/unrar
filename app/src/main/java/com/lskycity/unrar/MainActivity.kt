@@ -270,7 +270,7 @@ fun MainScreen() {
                             }
                         )
                     } else {
-                        openFileWithExternalApp(context, file)
+                        openFileInAppOrExternal(context, file)
                     }
                 },
                 onShareFile = { file -> shareFile(context, file) },

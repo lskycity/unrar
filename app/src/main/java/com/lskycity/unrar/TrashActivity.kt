@@ -153,7 +153,7 @@ fun TrashScreen(onBack: () -> Unit) {
                         file = file,
                         onClick = {
                             if (!file.isDirectory) {
-                                openFileWithExternalApp(context, file)
+                                openFileInAppOrExternal(context, file)
                             }
                         },
                         menuActions = listOf(

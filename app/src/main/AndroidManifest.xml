@@ -42,6 +42,11 @@
             android:exported="false"
             android:label="Text Editor"
             android:theme="@style/Theme.Unrar" />
+        <activity
+            android:name=".PdfViewerActivity"
+            android:exported="false"
+            android:label="PDF Viewer"
+            android:theme="@style/Theme.Unrar" />
 
         <activity
             android:name=".MainActivity"

@@ -50,6 +50,22 @@ fun openFileWithExternalApp(context: Context, file: File) {
     }
 }
 
+fun openFileInAppOrExternal(context: Context, file: File) {
+    if (isPdfFile(file)) {
+        val intent = Intent(context, PdfViewerActivity::class.java).apply {
+            putExtra(PdfViewerActivity.EXTRA_FILE_PATH, file.absolutePath)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(intent)
+        }.onFailure {
+            openFileWithExternalApp(context, file)
+        }
+        return
+    }
+    openFileWithExternalApp(context, file)
+}
+
 fun shareFile(context: Context, file: File) {
     if (!file.exists() || !file.isFile) {
         Toast.makeText(context, "File is not available.", Toast.LENGTH_SHORT).show()
