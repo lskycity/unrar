@@ -160,6 +160,7 @@ private fun PdfViewerScreen(
     val context = LocalContext.current
     val documentResult = remember(file.absolutePath, file.lastModified()) { PdfDocument.open(file) }
     val document = documentResult.getOrNull()
+    val hasMultiplePages = (document?.pageCount ?: 0) > 1
     val bitmapCache = remember(file.absolutePath) {
         val cacheSizeKb = (Runtime.getRuntime().maxMemory() / 1024L / 8L)
             .toInt()
@@ -227,60 +228,64 @@ private fun PdfViewerScreen(
                     }
                 },
                 actions = {
-                    Box {
-                        IconButton(onClick = { moreMenuExpanded = true }) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_more_vert),
-                                contentDescription = "More"
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = moreMenuExpanded,
-                            onDismissRequest = { moreMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Jump to") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    jumpPageInput = (pageIndex + 1).toString()
-                                    showJumpDialog = true
+                    if (document != null) {
+                        Box {
+                            IconButton(onClick = { moreMenuExpanded = true }) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_more_vert),
+                                    contentDescription = "More"
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = moreMenuExpanded,
+                                onDismissRequest = { moreMenuExpanded = false }
+                            ) {
+                                if (hasMultiplePages) {
+                                    DropdownMenuItem(
+                                        text = { Text("Jump to") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            jumpPageInput = ""
+                                            showJumpDialog = true
+                                        }
+                                    )
                                 }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Open with") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    onOpenExternal()
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Save as picture") },
-                                onClick = {
-                                    moreMenuExpanded = false
-                                    val pageBitmap = renderedPage
-                                    if (pageBitmap == null) {
-                                        Toast.makeText(context, "Page is not ready yet.", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val result = saveCurrentPageAsPicture(
-                                            context = context,
-                                            pdfFile = file,
-                                            pageNumber = pageIndex + 1,
-                                            bitmap = pageBitmap
-                                        )
-                                        if (result.isSuccess) {
-                                            val outputFile = result.getOrNull()
-                                            Toast.makeText(
-                                                context,
-                                                "Saved to ${outputFile?.absolutePath}",
-                                                Toast.LENGTH_LONG
-                                            ).show()
+                                DropdownMenuItem(
+                                    text = { Text("Open with") },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        onOpenExternal()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Save as picture") },
+                                    onClick = {
+                                        moreMenuExpanded = false
+                                        val pageBitmap = renderedPage
+                                        if (pageBitmap == null) {
+                                            Toast.makeText(context, "Page is not ready yet.", Toast.LENGTH_SHORT).show()
                                         } else {
-                                            val reason = result.exceptionOrNull()?.message ?: "Failed to save image."
-                                            Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                                            val result = saveCurrentPageAsPicture(
+                                                context = context,
+                                                pdfFile = file,
+                                                pageNumber = pageIndex + 1,
+                                                bitmap = pageBitmap
+                                            )
+                                            if (result.isSuccess) {
+                                                val outputFile = result.getOrNull()
+                                                Toast.makeText(
+                                                    context,
+                                                    "Saved to ${outputFile?.absolutePath}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            } else {
+                                                val reason = result.exceptionOrNull()?.message ?: "Failed to save image."
+                                                Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                                            }
                                         }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
                     }
                 }
