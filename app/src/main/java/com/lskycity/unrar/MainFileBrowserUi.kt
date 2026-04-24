@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -119,65 +120,13 @@ fun FileBrowserScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = "Current path: ${currentDirectory.absolutePath}",
                 style = MaterialTheme.typography.bodyMedium
             )
-            createRequest?.let { requestType ->
-                AlertDialog(
-                    onDismissRequest = {
-                        createRequest = null
-                        createNameInput = ""
-                    },
-                    title = {
-                        Text(
-                            text = if (requestType == CreateRequestType.FOLDER) {
-                                "Create Folder"
-                            } else {
-                                "Create Text File"
-                            }
-                        )
-                    },
-                    text = {
-                        androidx.compose.material3.OutlinedTextField(
-                            value = createNameInput,
-                            onValueChange = { createNameInput = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Name") },
-                            singleLine = true
-                        )
-                    },
-                    confirmButton = {
-                        Button(
-                            onClick = {
-                                val ok = when (requestType) {
-                                    CreateRequestType.FOLDER -> onCreateFolder(currentDirectory, createNameInput)
-                                    CreateRequestType.TEXT_FILE -> onCreateTextFile(currentDirectory, createNameInput)
-                                }
-                                if (ok) {
-                                    createRequest = null
-                                    createNameInput = ""
-                                }
-                            }
-                        ) {
-                            Text("Create")
-                        }
-                    },
-                    dismissButton = {
-                        Button(
-                            onClick = {
-                                createRequest = null
-                                createNameInput = ""
-                            }
-                        ) {
-                            Text("Cancel")
-                        }
-                    }
-                )
-            }
             if (activeExtractionState.isRunning) {
                 ActiveExtractionCard(
                     state = activeExtractionState,
@@ -220,6 +169,58 @@ fun FileBrowserScreen(
                                 }
                             )
                         }
+                        createRequest?.let { requestType ->
+                            AlertDialog(
+                                onDismissRequest = {
+                                    createRequest = null
+                                    createNameInput = ""
+                                },
+                                title = {
+                                    Text(
+                                        text = if (requestType == CreateRequestType.FOLDER) {
+                                            "Create Folder"
+                                        } else {
+                                            "Create Text File"
+                                        }
+                                    )
+                                },
+                                text = {
+                                    androidx.compose.material3.OutlinedTextField(
+                                        value = createNameInput,
+                                        onValueChange = { createNameInput = it },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Name") },
+                                        singleLine = true
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val ok = when (requestType) {
+                                                CreateRequestType.FOLDER -> onCreateFolder(currentDirectory, createNameInput)
+                                                CreateRequestType.TEXT_FILE -> onCreateTextFile(currentDirectory, createNameInput)
+                                            }
+                                            if (ok) {
+                                                createRequest = null
+                                                createNameInput = ""
+                                            }
+                                        }
+                                    ) {
+                                        Text("Create")
+                                    }
+                                },
+                                dismissButton = {
+                                    Button(
+                                        onClick = {
+                                            createRequest = null
+                                            createNameInput = ""
+                                        }
+                                    ) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -234,7 +235,8 @@ fun FileBrowserScreen(
                     state = gridState,
                     modifier = Modifier.fillMaxSize(),
                     verticalItemSpacing = 6.dp,
-                    horizontalArrangement = spacedBy(6.dp)
+                    horizontalArrangement = spacedBy(6.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp)
                 ) {
                     items(entries, key = { it.absolutePath }) { file ->
                         val menuActions = buildList {
