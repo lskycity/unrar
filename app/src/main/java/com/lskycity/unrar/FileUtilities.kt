@@ -79,6 +79,15 @@ fun isPdfFile(file: File): Boolean = file.extension.equals("pdf", ignoreCase = t
 
 fun isTextFile(file: File): Boolean = file.extension.equals("txt", ignoreCase = true)
 
+fun isAudioPlayableFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
+    "ogg",
+    "mp3",
+    "wav",
+    "m4a",
+    "aac",
+    "flac"
+)
+
 private val TEXT_EXTENSIONS = setOf(
     "txt", "log", "md", "markdown", "json", "xml", "yaml", "yml",
     "ini", "cfg", "conf", "properties", "toml", "csv", "tsv",

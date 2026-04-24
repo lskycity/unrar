@@ -69,6 +69,7 @@ fun MainScreen() {
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
     var pendingDetailFile by remember { mutableStateOf<File?>(null) }
     var pendingRenameFile by remember { mutableStateOf<File?>(null) }
+    var pendingAudioPlayerFile by remember { mutableStateOf<File?>(null) }
     var renameNameInput by remember { mutableStateOf("") }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
     val rootPath = remember { sharedStorageRoot().absolutePath }
@@ -209,6 +210,13 @@ fun MainScreen() {
         )
     }
 
+    pendingAudioPlayerFile?.let { target ->
+        AudioPlayerBottomSheet(
+            file = target,
+            onDismiss = { pendingAudioPlayerFile = null }
+        )
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -262,6 +270,10 @@ fun MainScreen() {
                     currentPath = directory.absolutePath
                 },
                 onOpenFile = { file ->
+                    if (isAudioPlayableFile(file)) {
+                        pendingAudioPlayerFile = file
+                        return@FileBrowserScreen
+                    }
                     val openTxtWithEditor = AppSettings.isOpenTxtWithEditorEnabled(context)
                     if (isTextLikeFile(file) && openTxtWithEditor) {
                         context.startActivity(
