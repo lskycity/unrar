@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">LFolder</string>
+    <string name="save_to">Save to</string>
 </resources>
