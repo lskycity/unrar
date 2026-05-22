@@ -41,30 +41,59 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
 
 class MainActivity : ComponentActivity() {
+    private val openDirectoryRequests = MutableStateFlow<Pair<Long, String?>>(0L to null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updateOpenDirectoryRequest(intent)
         applyKeepScreenOnPreference()
         enableEdgeToEdge()
         setContent {
             UnrarTheme {
-                MainScreen()
+                val openDirectoryRequest by openDirectoryRequests.collectAsState()
+                MainScreen(
+                    openDirectoryRequestId = openDirectoryRequest.first,
+                    openDirectoryPath = openDirectoryRequest.second
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        updateOpenDirectoryRequest(intent)
     }
 
     override fun onResume() {
         super.onResume()
         applyKeepScreenOnPreference()
     }
+
+    private fun updateOpenDirectoryRequest(intent: Intent?) {
+        val path = intent
+            ?.getStringExtra(EXTRA_OPEN_DIRECTORY_PATH)
+            ?.takeIf { it.isNotBlank() }
+            ?: return
+        openDirectoryRequests.value = System.nanoTime() to path
+    }
+
+    companion object {
+        const val EXTRA_OPEN_DIRECTORY_PATH: String = "extra_open_directory_path"
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MainScreen() {
+fun MainScreen(
+    openDirectoryRequestId: Long = 0L,
+    openDirectoryPath: String? = null
+) {
     val context = LocalContext.current
     val mainViewModel: MainViewModel = viewModel()
+    val rootPath = remember { sharedStorageRoot().absolutePath }
     var hasAllFilesAccess by remember { mutableStateOf(hasAllFilesAccessPermission()) }
-    var currentPath by rememberSaveable { mutableStateOf(sharedStorageRoot().absolutePath) }
+    var currentPath by rememberSaveable { mutableStateOf(rootPath) }
     var refreshToken by remember { mutableStateOf(0) }
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
     var pendingDetailFile by remember { mutableStateOf<File?>(null) }
@@ -72,7 +101,6 @@ fun MainScreen() {
     var pendingAudioPlayerFile by remember { mutableStateOf<File?>(null) }
     var renameNameInput by remember { mutableStateOf("") }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
-    val rootPath = remember { sharedStorageRoot().absolutePath }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
     val extractionDialogState by mainViewModel.extractionDialogState.collectAsState()
     val activeExtractionState by mainViewModel.activeExtractionState.collectAsState()
@@ -84,6 +112,20 @@ fun MainScreen() {
     LaunchedEffect(Unit) {
         if (shouldRequestNotificationPermission(context)) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(openDirectoryRequestId, openDirectoryPath, hasAllFilesAccess) {
+        val requestedPath = openDirectoryPath ?: return@LaunchedEffect
+        if (!hasAllFilesAccess) {
+            return@LaunchedEffect
+        }
+
+        val requestedDirectory = File(requestedPath)
+        val isInsideRoot = requestedDirectory.absolutePath == rootPath ||
+            requestedDirectory.absolutePath.startsWith("$rootPath/")
+        if (requestedDirectory.isDirectory && isInsideRoot) {
+            currentPath = requestedDirectory.absolutePath
         }
     }
 
