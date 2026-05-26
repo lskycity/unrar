@@ -71,6 +71,122 @@
         </activity>
 
         <activity
+            android:name=".ArchiveOpenActivity"
+            android:exported="true"
+            android:label="@string/extract"
+            android:theme="@style/Theme.Unrar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:mimeType="application/rar"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/vnd.rar"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-rar"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-rar-compressed"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-compressed"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/octet-stream"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/rar"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/vnd.rar"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-rar"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-rar-compressed"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-compressed"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/octet-stream"
+                    android:scheme="file" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="*"
+                    android:pathSuffix=".rar"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathSuffix=".RAR"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.rar"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.RAR"
+                    android:scheme="content" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".rar"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".RAR"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.rar"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.RAR"
+                    android:scheme="content" />
+            </intent-filter>
+
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:pathPattern=".*\\.rar"
+                    android:scheme="file" />
+                <data
+                    android:pathPattern=".*\\.RAR"
+                    android:scheme="file" />
+            </intent-filter>
+        </activity>
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"

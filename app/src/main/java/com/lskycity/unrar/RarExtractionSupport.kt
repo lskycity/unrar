@@ -58,6 +58,9 @@ data class ExtractionTask(
     val id: Long,
     val archivePath: String,
     val password: String?,
+    val outputParentDirectoryPath: String?,
+    val outputFolderName: String?,
+    val deleteArchiveOnFinish: Boolean,
     val enqueuedAtMillis: Long
 )
 
@@ -84,11 +87,20 @@ object ExtractionRepository {
     private val taskIdGenerator = AtomicLong(0L)
 
     @Synchronized
-    fun enqueueTask(archivePath: String, password: String?): ExtractionTask {
+    fun enqueueTask(
+        archivePath: String,
+        password: String?,
+        outputParentDirectoryPath: String? = null,
+        outputFolderName: String? = null,
+        deleteArchiveOnFinish: Boolean = false
+    ): ExtractionTask {
         val task = ExtractionTask(
             id = taskIdGenerator.incrementAndGet(),
             archivePath = archivePath,
             password = password,
+            outputParentDirectoryPath = outputParentDirectoryPath,
+            outputFolderName = outputFolderName,
+            deleteArchiveOnFinish = deleteArchiveOnFinish,
             enqueuedAtMillis = System.currentTimeMillis()
         )
         _queueState.value = _queueState.value.copy(
@@ -230,6 +242,7 @@ class RarExtractionService : Service() {
 
     private fun processSingleTask(task: ExtractionTask) {
         val archiveFile = File(task.archivePath)
+        val outputParentDirectory = task.outputParentDirectoryPath?.let(::File)
         ExtractionRepository.markStarted(task)
         ExtractionCancellation.reset()
         RarNative.resetCancellation()
@@ -243,6 +256,8 @@ class RarExtractionService : Service() {
         val result = extractArchive(
             archiveFile = archiveFile,
             password = task.password,
+            outputParentDirectory = outputParentDirectory,
+            outputFolderName = task.outputFolderName,
             onProgress = { progress ->
                 ExtractionRepository.updateProgress(progress)
                 updateNotification(
@@ -267,6 +282,10 @@ class RarExtractionService : Service() {
                     result.exceptionOrNull()?.message ?: "Failed to extract archive."
                 )
             }
+        }
+
+        if (task.deleteArchiveOnFinish) {
+            archiveFile.delete()
         }
     }
 
@@ -381,9 +400,18 @@ class RarExtractionService : Service() {
         fun enqueue(
             context: Context,
             archivePath: String,
-            password: String?
+            password: String?,
+            outputParentDirectory: File? = null,
+            outputFolderName: String? = null,
+            deleteArchiveOnFinish: Boolean = false
         ): Int {
-            val task = ExtractionRepository.enqueueTask(archivePath, password)
+            val task = ExtractionRepository.enqueueTask(
+                archivePath = archivePath,
+                password = password,
+                outputParentDirectoryPath = outputParentDirectory?.absolutePath,
+                outputFolderName = outputFolderName,
+                deleteArchiveOnFinish = deleteArchiveOnFinish
+            )
             val position = ExtractionRepository.pendingPosition(task.id)
             startQueueProcessing(context)
             return position
@@ -408,6 +436,8 @@ class RarExtractionService : Service() {
 fun extractArchive(
     archiveFile: File,
     password: String?,
+    outputParentDirectory: File? = null,
+    outputFolderName: String? = null,
     onProgress: (Float?) -> Unit = {}
 ): Result<File> {
     if (!archiveFile.exists() || !archiveFile.isFile) {
@@ -415,7 +445,11 @@ fun extractArchive(
     }
 
     return runCatching {
-        val outputDirectory = createUniqueExtractionDirectory(archiveFile)
+        val outputDirectory = createUniqueExtractionDirectory(
+            archiveFile = archiveFile,
+            outputParentDirectory = outputParentDirectory,
+            outputFolderName = outputFolderName
+        )
         val errorMessage = try {
             when {
                 archiveFile.name.endsWith(".rar", ignoreCase = true) -> {
@@ -743,9 +777,24 @@ private object ExtractionCancellation {
     fun isCancellationRequested(): Boolean = cancelRequested
 }
 
-private fun createUniqueExtractionDirectory(rarFile: File): File {
-    val parent = rarFile.parentFile ?: throw IOException("Cannot find parent folder for archive.")
-    val baseName = rarFile.nameWithoutExtension.ifBlank { rarFile.name }
+private fun createUniqueExtractionDirectory(
+    archiveFile: File,
+    outputParentDirectory: File? = null,
+    outputFolderName: String? = null
+): File {
+    val parent = outputParentDirectory
+        ?: archiveFile.parentFile
+        ?: throw IOException("Cannot find parent folder for archive.")
+    if (!parent.exists() && !parent.mkdirs()) {
+        throw IOException("Failed to create output folder.")
+    }
+    if (!parent.isDirectory || !parent.canWrite()) {
+        throw IOException("Output folder is not writable.")
+    }
+
+    val baseName = safeExtractionFolderName(
+        outputFolderName ?: archiveFile.nameWithoutExtension.ifBlank { archiveFile.name }
+    )
     var candidate = File(parent, baseName)
     var index = 1
 
@@ -760,6 +809,17 @@ private fun createUniqueExtractionDirectory(rarFile: File): File {
 
     return candidate
 }
+
+private fun safeExtractionFolderName(rawName: String): String {
+    val safeName = rawName
+        .trim()
+        .replace(Regex("""[\\/:*?"<>|\p{Cntrl}]"""), "_")
+        .trim('.', ' ')
+        .replace(Regex("""_+"""), "_")
+    return safeName.ifBlank { "extracted" }.take(MAX_EXTRACTION_FOLDER_NAME_LENGTH)
+}
+
+private const val MAX_EXTRACTION_FOLDER_NAME_LENGTH = 120
 
 object RarNative {
     init {
