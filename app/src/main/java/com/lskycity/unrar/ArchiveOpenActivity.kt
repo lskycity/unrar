@@ -503,7 +503,7 @@ private data class ArchiveOpenRequest(
             val displayName = sourceFile?.name
                 ?: context.displayNameForIncomingUri(uri)
                 ?: uri.lastPathSegment?.substringAfterLast('/')
-                ?: "archive.rar"
+                ?: defaultArchiveName(mimeType)
             val defaultDestinationDirectory = sourceFile
                 ?.parentFile
                 ?.takeIf { it.isDirectory && it.canWrite() }
@@ -617,7 +617,13 @@ private fun safeCacheFileName(rawName: String, mimeType: String?): String {
     }
 
     val baseName = safeName.substringBeforeLast('.', safeName).ifBlank { "archive" }
-    return if (isRarMimeType(mimeType)) "$baseName.rar" else safeName
+    val extension = archiveExtensionForMimeType(mimeType) ?: return safeName
+    return "$baseName.$extension"
+}
+
+private fun defaultArchiveName(mimeType: String?): String {
+    val extension = archiveExtensionForMimeType(mimeType) ?: "rar"
+    return "archive.$extension"
 }
 
 private fun archiveBaseName(fileName: String): String {
@@ -650,18 +656,27 @@ private fun isSupportedArchiveName(fileName: String): Boolean {
 private fun isSupportedIncomingArchive(request: ArchiveOpenRequest): Boolean {
     return isSupportedArchiveName(request.displayName) ||
         request.sourceFile?.let { isSupportedArchiveName(it.name) } == true ||
-        isRarMimeType(request.mimeType)
+        archiveExtensionForMimeType(request.mimeType) != null
 }
 
-private fun isRarMimeType(mimeType: String?): Boolean {
+private fun archiveExtensionForMimeType(mimeType: String?): String? {
     return when (mimeType?.lowercase(Locale.US)) {
         "application/rar",
         "application/vnd.rar",
         "application/x-rar",
         "application/x-rar-compressed",
-        "application/x-compressed" -> true
+        "application/x-compressed" -> "rar"
 
-        else -> false
+        "application/zip",
+        "application/x-zip",
+        "application/x-zip-compressed",
+        "multipart/x-zip" -> "zip"
+
+        "application/7z",
+        "application/x-7z",
+        "application/x-7z-compressed" -> "7z"
+
+        else -> null
     }
 }
 

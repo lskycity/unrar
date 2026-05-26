@@ -100,6 +100,27 @@
                     android:mimeType="application/octet-stream"
                     android:scheme="content" />
                 <data
+                    android:mimeType="application/zip"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-zip"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-zip-compressed"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="multipart/x-zip"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/7z"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-7z"
+                    android:scheme="content" />
+                <data
+                    android:mimeType="application/x-7z-compressed"
+                    android:scheme="content" />
+                <data
                     android:mimeType="application/rar"
                     android:scheme="file" />
                 <data
@@ -117,6 +138,27 @@
                 <data
                     android:mimeType="application/octet-stream"
                     android:scheme="file" />
+                <data
+                    android:mimeType="application/zip"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-zip"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-zip-compressed"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="multipart/x-zip"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/7z"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-7z"
+                    android:scheme="file" />
+                <data
+                    android:mimeType="application/x-7z-compressed"
+                    android:scheme="file" />
             </intent-filter>
 
             <intent-filter>
@@ -141,6 +183,38 @@
                     android:host="*"
                     android:pathPattern=".*\\.RAR"
                     android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathSuffix=".zip"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathSuffix=".ZIP"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.zip"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.ZIP"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathSuffix=".7z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathSuffix=".7Z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.7z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:pathPattern=".*\\.7Z"
+                    android:scheme="content" />
             </intent-filter>
 
             <intent-filter>
@@ -168,6 +242,46 @@
                     android:host="*"
                     android:mimeType="*/*"
                     android:pathPattern=".*\\.RAR"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".zip"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".ZIP"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.zip"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.ZIP"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".7z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathSuffix=".7Z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.7z"
+                    android:scheme="content" />
+                <data
+                    android:host="*"
+                    android:mimeType="*/*"
+                    android:pathPattern=".*\\.7Z"
                     android:scheme="content" />
             </intent-filter>
 
@@ -182,6 +296,18 @@
                     android:scheme="file" />
                 <data
                     android:pathPattern=".*\\.RAR"
+                    android:scheme="file" />
+                <data
+                    android:pathPattern=".*\\.zip"
+                    android:scheme="file" />
+                <data
+                    android:pathPattern=".*\\.ZIP"
+                    android:scheme="file" />
+                <data
+                    android:pathPattern=".*\\.7z"
+                    android:scheme="file" />
+                <data
+                    android:pathPattern=".*\\.7Z"
                     android:scheme="file" />
             </intent-filter>
         </activity>
