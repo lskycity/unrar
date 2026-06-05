@@ -10,19 +10,25 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,21 +39,25 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lskycity.unrar.ui.theme.UnrarTheme
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class TextEditorActivity : ComponentActivity() {
@@ -159,79 +169,140 @@ class TextEditorActivity : ComponentActivity() {
     }
 }
 
+class TextEditorViewModel : ViewModel() {
+    var text by mutableStateOf("")
+    var previewLines by mutableStateOf<List<String>>(emptyList())
+    var isLargeFile by mutableStateOf(false)
+    var isPreviewTruncated by mutableStateOf(false)
+    var loadErrorMessage by mutableStateOf<String?>(null)
+    var loaded by mutableStateOf(false)
+    var isDirty by mutableStateOf(false)
+    var isSaving by mutableStateOf(false)
+    var showExitConfirm by mutableStateOf(false)
+    var loadedFilePath by mutableStateOf<String?>(null)
+
+    fun prepareForLoad(filePath: String) {
+        loadedFilePath = filePath
+        loaded = false
+        isDirty = false
+        isSaving = false
+        showExitConfirm = false
+        text = ""
+        previewLines = emptyList()
+        isLargeFile = false
+        isPreviewTruncated = false
+        loadErrorMessage = null
+    }
+
+    fun applyLoadResult(
+        editableText: String,
+        previewLines: List<String>,
+        isLargeFile: Boolean,
+        isPreviewTruncated: Boolean,
+        errorMessage: String?
+    ) {
+        text = editableText
+        this.previewLines = previewLines
+        this.isLargeFile = isLargeFile
+        this.isPreviewTruncated = isPreviewTruncated
+        loadErrorMessage = errorMessage
+        loaded = true
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TextEditorScreen(
     file: File,
     onDirtyChanged: (Boolean) -> Unit,
     onBack: () -> Unit,
-    onSaved: (String) -> Unit
+    onSaved: (String) -> Unit,
+    editorState: TextEditorViewModel = viewModel()
 ) {
-    var text by rememberSaveable { mutableStateOf("") }
-    var originalText by rememberSaveable { mutableStateOf("") }
-    var loaded by rememberSaveable { mutableStateOf(false) }
-    var showExitConfirm by rememberSaveable { mutableStateOf(false) }
-    val isDirty by remember { derivedStateOf { loaded && text != originalText } }
+    val coroutineScope = rememberCoroutineScope()
 
-    LaunchedEffect(file.absolutePath) {
-        text = withContext(Dispatchers.IO) {
-            runCatching {
-                if (file.exists() && file.isFile) file.readText() else ""
-            }.getOrDefault("")
+    fun saveFile(afterSave: () -> Unit = {}) {
+        if (editorState.isSaving || editorState.isLargeFile || editorState.loadErrorMessage != null) {
+            return
         }
-        originalText = text
-        loaded = true
+        val textToSave = editorState.text
+        coroutineScope.launch {
+            editorState.isSaving = true
+            val success = saveTextFile(file, textToSave)
+            editorState.isSaving = false
+            if (success) {
+                if (editorState.text == textToSave) {
+                    editorState.isDirty = false
+                }
+                onSaved("File saved.")
+                afterSave()
+            } else {
+                onSaved("Failed to save file.")
+            }
+        }
     }
 
-    LaunchedEffect(isDirty) {
-        onDirtyChanged(isDirty)
+    LaunchedEffect(file.absolutePath) {
+        if (editorState.loadedFilePath == file.absolutePath && editorState.loaded) {
+            return@LaunchedEffect
+        }
+        editorState.prepareForLoad(file.absolutePath)
+        onDirtyChanged(false)
+
+        val loadResult = withContext(Dispatchers.IO) {
+            loadTextFile(file)
+        }
+        editorState.applyLoadResult(
+            editableText = loadResult.editableText,
+            previewLines = loadResult.previewLines,
+            isLargeFile = loadResult.isLargeFile,
+            isPreviewTruncated = loadResult.isPreviewTruncated,
+            errorMessage = loadResult.errorMessage
+        )
+    }
+
+    LaunchedEffect(editorState.isDirty) {
+        onDirtyChanged(editorState.isDirty)
     }
 
     BackHandler {
-        if (isDirty) {
-            showExitConfirm = true
+        if (editorState.isDirty) {
+            editorState.showExitConfirm = true
         } else {
             onBack()
         }
     }
 
-    showExitConfirm.takeIf { it }?.let {
+    editorState.showExitConfirm.takeIf { it }?.let {
         AlertDialog(
-            onDismissRequest = { showExitConfirm = false },
+            onDismissRequest = { editorState.showExitConfirm = false },
             title = { Text("Unsaved changes") },
             text = { Text("You have unsaved changes. Save before leaving?") },
             confirmButton = {
                 Button(
+                    enabled = !editorState.isSaving,
                     onClick = {
-                        val success = runCatching {
-                            file.parentFile?.let { parent ->
-                                if (!parent.exists()) {
-                                    parent.mkdirs()
-                                }
-                            }
-                            file.writeText(text)
-                        }.isSuccess
-                        if (success) {
-                            originalText = text
-                            onSaved("File saved.")
-                            showExitConfirm = false
+                        saveFile {
+                            editorState.showExitConfirm = false
                             onBack()
-                        } else {
-                            onSaved("Failed to save file.")
                         }
                     }
                 ) {
-                    Text("Save")
+                    Text(if (editorState.isSaving) "Saving" else "Save")
                 }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { showExitConfirm = false }) {
+                    TextButton(
+                        enabled = !editorState.isSaving,
+                        onClick = { editorState.showExitConfirm = false }
+                    ) {
                         Text("Cancel")
                     }
                     TextButton(
+                        enabled = !editorState.isSaving,
                         onClick = {
-                            showExitConfirm = false
+                            editorState.showExitConfirm = false
                             onBack()
                         }
                     ) {
@@ -254,8 +325,8 @@ private fun TextEditorScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = {
-                            if (isDirty) {
-                                showExitConfirm = true
+                            if (editorState.isDirty) {
+                                editorState.showExitConfirm = true
                             } else {
                                 onBack()
                             }
@@ -268,26 +339,17 @@ private fun TextEditorScreen(
                     }
                 },
                 actions = {
-                    TextButton(
-                        enabled = loaded,
-                        onClick = {
-                            val success = runCatching {
-                                file.parentFile?.let { parent ->
-                                    if (!parent.exists()) {
-                                        parent.mkdirs()
-                                    }
-                                }
-                                file.writeText(text)
-                            }.isSuccess
-                            if (success) {
-                                originalText = text
-                                onSaved("File saved.")
-                            } else {
-                                onSaved("Failed to save file.")
+                    if (!editorState.isLargeFile) {
+                        TextButton(
+                            enabled = editorState.loaded &&
+                                editorState.loadErrorMessage == null &&
+                                !editorState.isSaving,
+                            onClick = {
+                                saveFile()
                             }
+                        ) {
+                            Text(if (editorState.isSaving) "Saving" else "Save")
                         }
-                    ) {
-                        Text("Save")
                     }
                 }
             )
@@ -299,33 +361,180 @@ private fun TextEditorScreen(
                 .padding(innerPadding)
                 .imePadding()
         ) {
-            BasicTextField(
-                value = text,
-                onValueChange = { text = it },
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 12.dp)
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(12.dp)
+            when {
+                !editorState.loaded -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.align(Alignment.Center)
                     )
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                decorationBox = { innerTextField ->
-                    if (text.isEmpty()) {
-                        Text(
-                            text = "Text",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    innerTextField()
                 }
-            )
+
+                editorState.loadErrorMessage != null -> {
+                    Text(
+                        text = editorState.loadErrorMessage.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    )
+                }
+
+                editorState.isLargeFile -> {
+                    LargeFilePreview(
+                        previewLines = editorState.previewLines,
+                        isPreviewTruncated = editorState.isPreviewTruncated
+                    )
+                }
+
+                else -> {
+                    BasicTextField(
+                        value = editorState.text,
+                        onValueChange = { newText ->
+                            editorState.text = newText
+                            editorState.isDirty = true
+                        },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.onSurface),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp)
+                            .border(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outline,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        decorationBox = { innerTextField ->
+                            if (editorState.text.isEmpty()) {
+                                Text(
+                                    text = "Text",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            }
+                            innerTextField()
+                        }
+                    )
+                }
+            }
         }
     }
 }
+
+@Composable
+private fun LargeFilePreview(
+    previewLines: List<String>,
+    isPreviewTruncated: Boolean
+) {
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Text(
+            text = if (isPreviewTruncated) {
+                "Large file preview. Editing is disabled, showing the first 1 MB."
+            } else {
+                "Large file preview. Editing is disabled."
+            },
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp)
+                .border(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                    shape = RoundedCornerShape(12.dp)
+                )
+        ) {
+            items(previewLines) { line ->
+                Text(
+                    text = line.ifEmpty { " " },
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontFamily = FontFamily.Monospace,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip,
+                    softWrap = false,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+private data class TextFileLoadResult(
+    val editableText: String = "",
+    val previewLines: List<String> = emptyList(),
+    val isLargeFile: Boolean = false,
+    val isPreviewTruncated: Boolean = false,
+    val errorMessage: String? = null
+)
+
+private data class TextPreview(
+    val text: String,
+    val isTruncated: Boolean
+)
+
+private fun loadTextFile(file: File): TextFileLoadResult {
+    return runCatching {
+        if (!file.exists() || !file.isFile) {
+            return@runCatching TextFileLoadResult()
+        }
+        if (file.length() > LARGE_FILE_EDIT_LIMIT_BYTES) {
+            val preview = readTextPreview(file)
+            TextFileLoadResult(
+                previewLines = preview.text.lineSequence().toList().ifEmpty { listOf("") },
+                isLargeFile = true,
+                isPreviewTruncated = preview.isTruncated
+            )
+        } else {
+            TextFileLoadResult(editableText = file.readText())
+        }
+    }.getOrElse {
+        TextFileLoadResult(errorMessage = "Failed to load file.")
+    }
+}
+
+private fun readTextPreview(file: File): TextPreview {
+    val buffer = CharArray(LARGE_FILE_PREVIEW_CHAR_LIMIT + 1)
+    var offset = 0
+    file.bufferedReader().use { reader ->
+        while (offset < buffer.size) {
+            val readCount = reader.read(buffer, offset, buffer.size - offset)
+            if (readCount == -1) {
+                break
+            }
+            offset += readCount
+        }
+    }
+
+    val isTruncated = offset > LARGE_FILE_PREVIEW_CHAR_LIMIT
+    return TextPreview(
+        text = String(buffer, 0, minOf(offset, LARGE_FILE_PREVIEW_CHAR_LIMIT)),
+        isTruncated = isTruncated
+    )
+}
+
+private suspend fun saveTextFile(file: File, text: String): Boolean {
+    return withContext(Dispatchers.IO) {
+        runCatching {
+            file.parentFile?.let { parent ->
+                if (!parent.exists()) {
+                    parent.mkdirs()
+                }
+            }
+            file.writeText(text)
+        }.isSuccess
+    }
+}
+
+private const val LARGE_FILE_EDIT_LIMIT_BYTES: Long = 1L * 1024L * 1024L
+private const val LARGE_FILE_PREVIEW_CHAR_LIMIT: Int = 1 * 1024 * 1024
