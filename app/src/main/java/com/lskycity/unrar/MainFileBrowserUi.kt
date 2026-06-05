@@ -2,7 +2,6 @@ package com.lskycity.unrar
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Arrangement.spacedBy
@@ -37,14 +36,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -52,10 +50,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil3.compose.AsyncImage
 import com.lskycity.unrar.ui.theme.UnrarTheme
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun PermissionRequiredScreen(
@@ -419,16 +416,6 @@ fun FileEntryRow(
 
 @Composable
 fun FileLeadingVisual(file: File, modifier: Modifier = Modifier) {
-    val thumbnailBitmap by produceState<android.graphics.Bitmap?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
-        value = if (isImageFile(file)) {
-            withContext(Dispatchers.IO) {
-                loadImageThumbnail(file, 96)
-            }
-        } else {
-            null
-        }
-    }
-
     if (file.isDirectory) {
         Icon(
             painter = painterResource(id = R.drawable.ic_folder),
@@ -439,10 +426,15 @@ fun FileLeadingVisual(file: File, modifier: Modifier = Modifier) {
         return
     }
 
-    if (thumbnailBitmap != null) {
-        Image(
-            bitmap = thumbnailBitmap!!.asImageBitmap(),
+    if (isImageFile(file)) {
+        val fallbackPainter = painterResource(id = iconResForFile(file))
+        AsyncImage(
+            model = file,
             contentDescription = "Image thumbnail",
+            placeholder = fallbackPainter,
+            error = fallbackPainter,
+            fallback = fallbackPainter,
+            contentScale = ContentScale.Crop,
             modifier = modifier
                 .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))

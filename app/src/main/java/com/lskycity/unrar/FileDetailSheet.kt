@@ -25,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import java.io.File
 import java.time.Instant
 import java.time.LocalDateTime
@@ -86,10 +88,23 @@ fun FileDetailSheetContent(file: File) {
 
 @Composable
 private fun DetailTypeVisual(file: File, modifier: Modifier = Modifier) {
+    if (isImageFile(file)) {
+        val fallbackPainter = painterResource(id = iconResForFile(file))
+        AsyncImage(
+            model = file,
+            contentDescription = "Type thumbnail",
+            placeholder = fallbackPainter,
+            error = fallbackPainter,
+            fallback = fallbackPainter,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(8.dp))
+        )
+        return
+    }
+
     val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = file.absolutePath, key2 = file.lastModified()) {
         value = withContext(Dispatchers.IO) {
             when {
-                isImageFile(file) -> loadImageThumbnail(file, 256)
                 isVideoFile(file) -> loadVideoThumbnail(file, 256)
                 isPdfFile(file) -> loadPdfThumbnail(file, 256)
                 else -> null
