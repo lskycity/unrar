@@ -1,6 +1,7 @@
 package com.lskycity.unrar
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.webkit.MimeTypeMap
@@ -47,6 +48,36 @@ fun openFileWithExternalApp(context: Context, file: File) {
         }
 
         Toast.makeText(context, "No app can open this file type.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+fun openFileForEditingWithExternalApp(context: Context, file: File) {
+    if (!file.exists() || !file.isFile) {
+        Toast.makeText(context, "File is not available.", Toast.LENGTH_SHORT).show()
+        return
+    }
+
+    val fileUri = FileProvider.getUriForFile(
+        context,
+        "${context.packageName}.fileprovider",
+        file
+    )
+    val mimeType = resolveMimeType(file)
+
+    val editIntent = Intent(Intent.ACTION_EDIT).apply {
+        setDataAndType(fileUri, mimeType)
+        clipData = ClipData.newUri(context.contentResolver, file.name, fileUri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+    try {
+        context.startActivity(Intent.createChooser(editIntent, "Open with").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    } catch (_: ActivityNotFoundException) {
+        openFileWithExternalApp(context, file)
     }
 }
 
