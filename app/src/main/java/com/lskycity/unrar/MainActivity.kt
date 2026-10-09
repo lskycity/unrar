@@ -4,6 +4,8 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.storage.StorageManager
+import android.os.storage.StorageVolume
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -42,6 +44,12 @@ import kotlinx.coroutines.flow.merge
 
 class MainActivity : ComponentActivity() {
     private val openDirectoryRequests = MutableStateFlow<Pair<Long, String?>>(0L to null)
+    private val storageVolumeRequests = MutableStateFlow(0L)
+    private val storageVolumeCallback = object : StorageManager.StorageVolumeCallback() {
+        override fun onStateChanged(volume: StorageVolume) {
+            storageVolumeRequests.value = System.nanoTime()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,9 +59,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             UnrarTheme {
                 val openDirectoryRequest by openDirectoryRequests.collectAsState()
+                val storageVolumeRequest by storageVolumeRequests.collectAsState()
                 MainScreen(
                     openDirectoryRequestId = openDirectoryRequest.first,
-                    openDirectoryPath = openDirectoryRequest.second
+                    openDirectoryPath = openDirectoryRequest.second,
+                    storageVolumeRequestId = storageVolumeRequest
                 )
             }
         }
@@ -68,6 +78,18 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         applyKeepScreenOnPreference()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        getSystemService(StorageManager::class.java)
+            .registerStorageVolumeCallback(mainExecutor, storageVolumeCallback)
+    }
+
+    override fun onStop() {
+        getSystemService(StorageManager::class.java)
+            .unregisterStorageVolumeCallback(storageVolumeCallback)
+        super.onStop()
     }
 
     private fun updateOpenDirectoryRequest(intent: Intent?) {
@@ -87,12 +109,14 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MainScreen(
     openDirectoryRequestId: Long = 0L,
-    openDirectoryPath: String? = null
+    openDirectoryPath: String? = null,
+    storageVolumeRequestId: Long = 0L
 ) {
     val context = LocalContext.current
     val mainViewModel: MainViewModel = viewModel()
     val rootPath = remember { sharedStorageRoot().absolutePath }
     var hasAllFilesAccess by remember { mutableStateOf(hasAllFilesAccessPermission()) }
+    var storageRoots by remember { mutableStateOf(availableFileStorageRoots(context)) }
     var currentPath by rememberSaveable { mutableStateOf(rootPath) }
     var refreshToken by remember { mutableStateOf(0) }
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
@@ -105,6 +129,11 @@ fun MainScreen(
     val extractionDialogState by mainViewModel.extractionDialogState.collectAsState()
     val activeExtractionState by mainViewModel.activeExtractionState.collectAsState()
     val extractionQueueState by mainViewModel.extractionQueueState.collectAsState()
+    val selectedStorageRoot = remember(storageRoots, currentPath) {
+        val currentDirectory = File(currentPath)
+        storageRoots.firstOrNull { currentDirectory.isWithinDirectory(it.directory) }
+            ?: storageRoots.first()
+    }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
@@ -122,24 +151,40 @@ fun MainScreen(
         }
 
         val requestedDirectory = File(requestedPath)
-        val isInsideRoot = requestedDirectory.absolutePath == rootPath ||
-            requestedDirectory.absolutePath.startsWith("$rootPath/")
-        if (requestedDirectory.isDirectory && isInsideRoot) {
+        val isInsideKnownStorage = storageRoots.any { requestedDirectory.isWithinDirectory(it.directory) }
+        if (requestedDirectory.isDirectory && isInsideKnownStorage) {
             currentPath = requestedDirectory.absolutePath
         }
     }
 
+    LaunchedEffect(storageVolumeRequestId) {
+        val previousPath = currentPath
+        storageRoots = availableFileStorageRoots(context)
+        if (storageRoots.none { File(previousPath).isWithinDirectory(it.directory) }) {
+            currentPath = rootPath
+            if (previousPath != rootPath) {
+                Toast.makeText(context, "USB storage was removed.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        refreshToken++
+    }
+
     OnResume {
         hasAllFilesAccess = hasAllFilesAccessPermission()
+        val refreshedStorageRoots = availableFileStorageRoots(context)
+        storageRoots = refreshedStorageRoots
         showHiddenItems = AppSettings.isShowHiddenItemsEnabled(context)
         refreshToken++
         (context as? ComponentActivity)?.applyKeepScreenOnPreference()
-        if (!File(currentPath).exists()) {
+        if (!File(currentPath).exists() || refreshedStorageRoots.none {
+                File(currentPath).isWithinDirectory(it.directory)
+            }) {
             currentPath = rootPath
         }
     }
 
-    val canNavigateUp = hasAllFilesAccess && currentPath != rootPath
+    val canNavigateUp = hasAllFilesAccess &&
+        currentPath != selectedStorageRoot.directory.absolutePath
 
     BackHandler(enabled = canNavigateUp) {
         scrollPositions[currentPath] = ScrollPosition(
@@ -147,7 +192,7 @@ fun MainScreen(
             firstVisibleItemScrollOffset = scrollPositions[currentPath]?.firstVisibleItemScrollOffset ?: 0
         )
         val parent = File(currentPath).parentFile
-        if (parent != null && parent.absolutePath.startsWith(rootPath)) {
+        if (parent != null && parent.isWithinDirectory(selectedStorageRoot.directory)) {
             currentPath = parent.absolutePath
         }
     }
@@ -303,6 +348,8 @@ fun MainScreen(
                 modifier = Modifier.padding(innerPadding),
                 currentDirectory = currentDirectory ?: File(rootPath),
                 entries = entries,
+                storageRoots = storageRoots,
+                selectedStorageRoot = selectedStorageRoot,
                 initialScrollPosition = scrollPositions[currentPath] ?: ScrollPosition(),
                 onSaveScrollPosition = { position ->
                     scrollPositions[currentPath] = position
@@ -310,6 +357,11 @@ fun MainScreen(
                 onOpenDirectory = { directory, position ->
                     scrollPositions[currentPath] = position
                     currentPath = directory.absolutePath
+                },
+                onSelectStorageRoot = { root ->
+                    scrollPositions[currentPath] = scrollPositions[currentPath] ?: ScrollPosition()
+                    currentPath = root.directory.absolutePath
+                    refreshToken++
                 },
                 onOpenFile = { file ->
                     if (isAudioPlayableFile(file)) {
@@ -359,7 +411,7 @@ fun MainScreen(
                 onNavigateUp = { position ->
                     scrollPositions[currentPath] = position
                     val parent = currentDirectory?.parentFile
-                    if (parent != null && parent.absolutePath.startsWith(rootPath)) {
+                    if (parent != null && parent.isWithinDirectory(selectedStorageRoot.directory)) {
                         currentPath = parent.absolutePath
                     }
                 },

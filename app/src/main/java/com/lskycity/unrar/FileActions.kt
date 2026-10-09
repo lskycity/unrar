@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -16,11 +17,7 @@ fun openFileWithExternalApp(context: Context, file: File) {
         return
     }
 
-    val fileUri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        file
-    )
+    val fileUri = createExternalFileUri(context, file) ?: return
     val mimeType = resolveMimeType(file)
 
     val viewIntent = Intent(Intent.ACTION_VIEW).apply {
@@ -57,11 +54,7 @@ fun openFileForEditingWithExternalApp(context: Context, file: File) {
         return
     }
 
-    val fileUri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        file
-    )
+    val fileUri = createExternalFileUri(context, file) ?: return
     val mimeType = resolveMimeType(file)
 
     val editIntent = Intent(Intent.ACTION_EDIT).apply {
@@ -103,11 +96,7 @@ fun shareFile(context: Context, file: File) {
         return
     }
 
-    val fileUri = FileProvider.getUriForFile(
-        context,
-        "${context.packageName}.fileprovider",
-        file
-    )
+    val fileUri = createExternalFileUri(context, file) ?: return
     val mimeType = resolveMimeType(file)
 
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -129,4 +118,25 @@ fun shareFile(context: Context, file: File) {
 fun resolveMimeType(file: File): String {
     val extension = file.extension.lowercase(Locale.US)
     return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "*/*"
+}
+
+private fun createExternalFileUri(context: Context, file: File): Uri? {
+    val isInAvailableStorage = availableFileStorageRoots(context).any { root ->
+        file.isWithinDirectory(root.directory)
+    }
+    if (!file.isFile || !isInAvailableStorage) {
+        Toast.makeText(context, "File is no longer available on this storage.", Toast.LENGTH_SHORT).show()
+        return null
+    }
+
+    return try {
+        FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+    } catch (_: IllegalArgumentException) {
+        Toast.makeText(context, "File cannot be shared from this storage.", Toast.LENGTH_SHORT).show()
+        null
+    }
 }

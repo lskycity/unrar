@@ -11,6 +11,7 @@ import android.media.ThumbnailUtils
 import android.os.Build
 import android.os.Environment
 import android.os.ParcelFileDescriptor
+import android.os.storage.StorageManager
 import android.provider.Settings
 import android.text.SpannableString
 import android.text.Spanned
@@ -38,6 +39,46 @@ fun shouldRequestNotificationPermission(context: Context): Boolean {
 }
 
 fun sharedStorageRoot(): File = Environment.getExternalStorageDirectory()
+
+data class FileStorageRoot(
+    val name: String,
+    val directory: File,
+    val isPrimary: Boolean
+)
+
+fun availableFileStorageRoots(context: Context): List<FileStorageRoot> {
+    val primaryRoot = sharedStorageRoot()
+    val roots = mutableListOf(
+        FileStorageRoot("Internal storage", primaryRoot, isPrimary = true)
+    )
+    val storageManager = context.getSystemService(StorageManager::class.java)
+    storageManager.storageVolumes
+        .asSequence()
+        .filterNot { it.isPrimary }
+        .filter { it.isRemovable }
+        .filter {
+            it.state == Environment.MEDIA_MOUNTED ||
+                it.state == Environment.MEDIA_MOUNTED_READ_ONLY
+        }
+        .mapNotNull { volume ->
+            val directory = volume.directory ?: return@mapNotNull null
+            if (!directory.isDirectory) return@mapNotNull null
+            FileStorageRoot(
+                name = volume.getDescription(context),
+                directory = directory,
+                isPrimary = false
+            )
+        }
+        .filterNot { root -> roots.any { it.directory.absolutePath == root.directory.absolutePath } }
+        .forEach { roots.add(it) }
+    return roots
+}
+
+fun File.isWithinDirectory(directory: File): Boolean {
+    val path = absoluteFile.toPath().normalize()
+    val rootPath = directory.absoluteFile.toPath().normalize()
+    return path == rootPath || path.startsWith(rootPath)
+}
 
 fun isArchiveFile(file: File): Boolean {
     val lowerName = file.name.lowercase(Locale.US)

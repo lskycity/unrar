@@ -79,9 +79,12 @@ fun PermissionRequiredScreen(
 fun FileBrowserScreen(
     currentDirectory: File,
     entries: List<File>,
+    storageRoots: List<FileStorageRoot>,
+    selectedStorageRoot: FileStorageRoot,
     initialScrollPosition: ScrollPosition,
     onSaveScrollPosition: (ScrollPosition) -> Unit,
     onOpenDirectory: (File, ScrollPosition) -> Unit,
+    onSelectStorageRoot: (FileStorageRoot) -> Unit,
     onOpenFile: (File) -> Unit,
     onShareFile: (File) -> Unit,
     onMoveToTrash: (File) -> Unit,
@@ -101,6 +104,7 @@ fun FileBrowserScreen(
     var createMenuExpanded by remember { mutableStateOf(false) }
     var createRequest by remember { mutableStateOf<CreateRequestType?>(null) }
     var createNameInput by remember { mutableStateOf("") }
+    var storageMenuExpanded by remember { mutableStateOf(false) }
 
     key(currentDirectory.absolutePath) {
         val gridState = rememberLazyStaggeredGridState(
@@ -120,6 +124,28 @@ fun FileBrowserScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (storageRoots.size > 1) {
+                Box {
+                    TextButton(onClick = { storageMenuExpanded = true }) {
+                        Text(text = selectedStorageRoot.name)
+                        Text(text = "▾")
+                    }
+                    DropdownMenu(
+                        expanded = storageMenuExpanded,
+                        onDismissRequest = { storageMenuExpanded = false }
+                    ) {
+                        storageRoots.forEach { root ->
+                            DropdownMenuItem(
+                                text = { Text(root.name) },
+                                onClick = {
+                                    storageMenuExpanded = false
+                                    onSelectStorageRoot(root)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
             Text(
                 text = "Current path: ${currentDirectory.absolutePath}",
                 style = MaterialTheme.typography.bodyMedium
@@ -132,7 +158,7 @@ fun FileBrowserScreen(
                     onOpenQueue = onOpenQueue
                 )
             }
-            if (currentDirectory.absolutePath != sharedStorageRoot().absolutePath) {
+            if (currentDirectory.absolutePath != selectedStorageRoot.directory.absolutePath) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -242,7 +268,9 @@ fun FileBrowserScreen(
                             if (!file.isDirectory) {
                                 add(FileRowMenuAction("Share", onShareFile))
                             }
-                            add(FileRowMenuAction("Move to Trash", onMoveToTrash))
+                            if (selectedStorageRoot.isPrimary) {
+                                add(FileRowMenuAction("Move to Trash", onMoveToTrash))
+                            }
                             add(FileRowMenuAction("Permanently Delete", onPermanentlyDelete))
                         }
                         FileEntryRow(
