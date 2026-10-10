@@ -105,6 +105,57 @@ fun isImageFile(file: File): Boolean = file.extension.lowercase(Locale.US) in se
     "heif"
 )
 
+fun compareNaturalFileNames(first: String, second: String): Int {
+    var firstIndex = 0
+    var secondIndex = 0
+
+    while (firstIndex < first.length && secondIndex < second.length) {
+        val firstChar = first[firstIndex]
+        val secondChar = second[secondIndex]
+
+        if (firstChar in '0'..'9' && secondChar in '0'..'9') {
+            val firstRunStart = firstIndex
+            val secondRunStart = secondIndex
+            while (firstIndex < first.length && first[firstIndex] in '0'..'9') firstIndex++
+            while (secondIndex < second.length && second[secondIndex] in '0'..'9') secondIndex++
+
+            var firstSignificantStart = firstRunStart
+            var secondSignificantStart = secondRunStart
+            while (firstSignificantStart < firstIndex && first[firstSignificantStart] == '0') {
+                firstSignificantStart++
+            }
+            while (secondSignificantStart < secondIndex && second[secondSignificantStart] == '0') {
+                secondSignificantStart++
+            }
+
+            val firstSignificantLength = firstIndex - firstSignificantStart
+            val secondSignificantLength = secondIndex - secondSignificantStart
+            if (firstSignificantLength != secondSignificantLength) {
+                return firstSignificantLength.compareTo(secondSignificantLength)
+            }
+            for (digitOffset in 0 until firstSignificantLength) {
+                val digitComparison = first[firstSignificantStart + digitOffset]
+                    .compareTo(second[secondSignificantStart + digitOffset])
+                if (digitComparison != 0) return digitComparison
+            }
+
+            val runLengthComparison = (firstIndex - firstRunStart)
+                .compareTo(secondIndex - secondRunStart)
+            if (runLengthComparison != 0) return runLengthComparison
+        } else {
+            val charComparison = firstChar.lowercaseChar().compareTo(secondChar.lowercaseChar())
+            if (charComparison != 0) return charComparison
+            firstIndex++
+            secondIndex++
+        }
+    }
+
+    val remainingLengthComparison = (first.length - firstIndex)
+        .compareTo(second.length - secondIndex)
+    if (remainingLengthComparison != 0) return remainingLengthComparison
+    return first.compareTo(second)
+}
+
 fun isVideoFile(file: File): Boolean = file.extension.lowercase(Locale.US) in setOf(
     "mp4",
     "mkv",

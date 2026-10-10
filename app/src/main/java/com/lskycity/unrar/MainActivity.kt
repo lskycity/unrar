@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -123,6 +124,7 @@ fun MainScreen(
     var pendingDetailFile by remember { mutableStateOf<File?>(null) }
     var pendingRenameFile by remember { mutableStateOf<File?>(null) }
     var pendingAudioPlayerFile by remember { mutableStateOf<File?>(null) }
+    var imageViewerPath by rememberSaveable { mutableStateOf<String?>(null) }
     var renameNameInput by remember { mutableStateOf("") }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
@@ -186,7 +188,7 @@ fun MainScreen(
     val canNavigateUp = hasAllFilesAccess &&
         currentPath != selectedStorageRoot.directory.absolutePath
 
-    BackHandler(enabled = canNavigateUp) {
+    BackHandler(enabled = canNavigateUp && imageViewerPath == null) {
         scrollPositions[currentPath] = ScrollPosition(
             firstVisibleItemIndex = scrollPositions[currentPath]?.firstVisibleItemIndex ?: 0,
             firstVisibleItemScrollOffset = scrollPositions[currentPath]?.firstVisibleItemScrollOffset ?: 0
@@ -207,9 +209,19 @@ fun MainScreen(
             currentDirectory
                 ?.listFiles()
                 ?.filter { showHiddenItems || !it.isHidden }
-                ?.sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+                ?.sortedWith(Comparator { first, second ->
+                    val directoryComparison = (!first.isDirectory).compareTo(!second.isDirectory)
+                    if (directoryComparison != 0) {
+                        directoryComparison
+                    } else {
+                        compareNaturalFileNames(first.name, second.name)
+                    }
+                })
                 .orEmpty()
         }
+    }
+    val imagePathsInCurrentFolder = remember(entries) {
+        entries.filter { it.isFile && isImageFile(it) }.map { it.absolutePath }
     }
 
     LaunchedEffect(mainViewModel, context) {
@@ -304,124 +316,145 @@ fun MainScreen(
         )
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (hasAllFilesAccess) "Files" else "Permission Required"
-                    )
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            context.startActivity(Intent(context, TrashActivity::class.java))
-                        }
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_trash),
-                            contentDescription = "Trash"
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = if (hasAllFilesAccess) "Files" else "Permission Required"
                         )
-                    }
-                    IconButton(
-                        onClick = {
-                            context.startActivity(Intent(context, SettingsActivity::class.java))
-                        }
-                    ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_settings),
-                            contentDescription = "Settings"
-                        )
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        if (!hasAllFilesAccess) {
-            PermissionRequiredScreen(
-                modifier = Modifier.padding(innerPadding),
-                onOpenSettings = { openAllFilesAccessSettings(context) }
-            )
-        } else {
-            FileBrowserScreen(
-                modifier = Modifier.padding(innerPadding),
-                currentDirectory = currentDirectory ?: File(rootPath),
-                entries = entries,
-                storageRoots = storageRoots,
-                selectedStorageRoot = selectedStorageRoot,
-                initialScrollPosition = scrollPositions[currentPath] ?: ScrollPosition(),
-                onSaveScrollPosition = { position ->
-                    scrollPositions[currentPath] = position
-                },
-                onOpenDirectory = { directory, position ->
-                    scrollPositions[currentPath] = position
-                    currentPath = directory.absolutePath
-                },
-                onSelectStorageRoot = { root ->
-                    scrollPositions[currentPath] = scrollPositions[currentPath] ?: ScrollPosition()
-                    currentPath = root.directory.absolutePath
-                    refreshToken++
-                },
-                onOpenFile = { file ->
-                    if (isAudioPlayableFile(file)) {
-                        pendingAudioPlayerFile = file
-                        return@FileBrowserScreen
-                    }
-                    val openTxtWithEditor = AppSettings.isOpenTxtWithEditorEnabled(context)
-                    if (isTextLikeFile(file) && openTxtWithEditor) {
-                        context.startActivity(
-                            Intent(context, TextEditorActivity::class.java).apply {
-                                putExtra(TextEditorActivity.EXTRA_FILE_PATH, file.absolutePath)
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = {
+                                context.startActivity(Intent(context, TrashActivity::class.java))
                             }
-                        )
-                    } else {
-                        openFileInAppOrExternal(context, file)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_trash),
+                                contentDescription = "Trash"
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                context.startActivity(Intent(context, SettingsActivity::class.java))
+                            }
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_settings),
+                                contentDescription = "Settings"
+                            )
+                        }
                     }
-                },
-                onShareFile = { file -> shareFile(context, file) },
-                onMoveToTrash = { file ->
-                    moveItemToTrashWithToast(context, file) {
+                )
+            }
+        ) { innerPadding ->
+            if (!hasAllFilesAccess) {
+                PermissionRequiredScreen(
+                    modifier = Modifier.padding(innerPadding),
+                    onOpenSettings = { openAllFilesAccessSettings(context) }
+                )
+            } else {
+                FileBrowserScreen(
+                    modifier = Modifier.padding(innerPadding),
+                    currentDirectory = currentDirectory ?: File(rootPath),
+                    entries = entries,
+                    storageRoots = storageRoots,
+                    selectedStorageRoot = selectedStorageRoot,
+                    initialScrollPosition = scrollPositions[currentPath] ?: ScrollPosition(),
+                    onSaveScrollPosition = { position ->
+                        scrollPositions[currentPath] = position
+                    },
+                    onOpenDirectory = { directory, position ->
+                        scrollPositions[currentPath] = position
+                        currentPath = directory.absolutePath
+                    },
+                    onSelectStorageRoot = { root ->
+                        scrollPositions[currentPath] = scrollPositions[currentPath] ?: ScrollPosition()
+                        currentPath = root.directory.absolutePath
                         refreshToken++
+                    },
+                    onOpenFile = { file ->
+                        if (isImageFile(file)) {
+                            if (file.absolutePath in imagePathsInCurrentFolder) {
+                                imageViewerPath = file.absolutePath
+                            }
+                            return@FileBrowserScreen
+                        }
+                        if (isAudioPlayableFile(file)) {
+                            pendingAudioPlayerFile = file
+                            return@FileBrowserScreen
+                        }
+                        val openTxtWithEditor = AppSettings.isOpenTxtWithEditorEnabled(context)
+                        if (isTextLikeFile(file) && openTxtWithEditor) {
+                            context.startActivity(
+                                Intent(context, TextEditorActivity::class.java).apply {
+                                    putExtra(TextEditorActivity.EXTRA_FILE_PATH, file.absolutePath)
+                                }
+                            )
+                        } else {
+                            openFileInAppOrExternal(context, file)
+                        }
+                    },
+                    onShareFile = { file -> shareFile(context, file) },
+                    onMoveToTrash = { file ->
+                        moveItemToTrashWithToast(context, file) {
+                            refreshToken++
+                        }
+                    },
+                    onCreateFolder = { directory, name ->
+                        createFolderWithToast(context, directory, name) {
+                            refreshToken++
+                        }
+                    },
+                    onCreateTextFile = { directory, name ->
+                        createTextFileWithToast(context, directory, name) {
+                            refreshToken++
+                        }
+                    },
+                    onPermanentlyDelete = { file ->
+                        pendingPermanentDelete = file
+                    },
+                    onViewDetail = { file ->
+                        pendingDetailFile = file
+                    },
+                    onRename = { file ->
+                        pendingRenameFile = file
+                        renameNameInput = file.name
+                    },
+                    onRarFileClick = { file ->
+                        handleArchiveClick(context, file, extractionQueueState, mainViewModel::showExtractionDialog)
+                    },
+                    onNavigateUp = { position ->
+                        scrollPositions[currentPath] = position
+                        val parent = currentDirectory?.parentFile
+                        if (parent != null && parent.isWithinDirectory(selectedStorageRoot.directory)) {
+                            currentPath = parent.absolutePath
+                        }
+                    },
+                    activeExtractionState = activeExtractionState,
+                    queuePendingCount = extractionQueueState.pendingTasks.size,
+                    onCancelExtraction = { mainViewModel.cancelExtraction(context) },
+                    onOpenQueue = {
+                        context.startActivity(Intent(context, ExtractionQueueActivity::class.java))
                     }
-                },
-                onCreateFolder = { directory, name ->
-                    createFolderWithToast(context, directory, name) {
-                        refreshToken++
-                    }
-                },
-                onCreateTextFile = { directory, name ->
-                    createTextFileWithToast(context, directory, name) {
-                        refreshToken++
-                    }
-                },
-                onPermanentlyDelete = { file ->
-                    pendingPermanentDelete = file
-                },
-                onViewDetail = { file ->
-                    pendingDetailFile = file
-                },
-                onRename = { file ->
-                    pendingRenameFile = file
-                    renameNameInput = file.name
-                },
-                onRarFileClick = { file ->
-                    handleArchiveClick(context, file, extractionQueueState, mainViewModel::showExtractionDialog)
-                },
-                onNavigateUp = { position ->
-                    scrollPositions[currentPath] = position
-                    val parent = currentDirectory?.parentFile
-                    if (parent != null && parent.isWithinDirectory(selectedStorageRoot.directory)) {
-                        currentPath = parent.absolutePath
-                    }
-                },
-                activeExtractionState = activeExtractionState,
-                queuePendingCount = extractionQueueState.pendingTasks.size,
-                onCancelExtraction = { mainViewModel.cancelExtraction(context) },
-                onOpenQueue = {
-                    context.startActivity(Intent(context, ExtractionQueueActivity::class.java))
-                }
-            )
+                )
+            }
+        }
+
+        imageViewerPath?.let { currentImagePath ->
+            if (imagePathsInCurrentFolder.isNotEmpty()) {
+                ImageViewerScreen(
+                    imagePaths = imagePathsInCurrentFolder,
+                    initialIndex = imagePathsInCurrentFolder.indexOf(currentImagePath).coerceAtLeast(0),
+                    onClose = { imageViewerPath = null },
+                    onCurrentImageChanged = { imageViewerPath = it },
+                    onViewDetails = { file -> pendingDetailFile = file },
+                    onOpenWith = { file -> openFileWithExternalApp(context, file) }
+                )
+            }
         }
     }
 }
