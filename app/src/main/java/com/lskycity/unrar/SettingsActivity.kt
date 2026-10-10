@@ -21,6 +21,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -59,6 +60,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     }
     var openTxtWithEditor by rememberSaveable {
         mutableStateOf(AppSettings.isOpenTxtWithEditorEnabled(context))
+    }
+    val versionName = remember {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"
     }
 
     Scaffold(
@@ -110,6 +114,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                     openTxtWithEditor = enabled
                     AppSettings.setOpenTxtWithEditorEnabled(context, enabled)
                 }
+            )
+            ListItem(
+                headlineContent = { Text("Version") },
+                supportingContent = { Text(versionName) }
             )
         }
     }
