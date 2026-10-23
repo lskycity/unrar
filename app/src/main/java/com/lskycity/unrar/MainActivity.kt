@@ -259,7 +259,11 @@ fun MainScreen(
         ExtractionPasswordDialog(
             archivePath = archivePath,
             password = extractionDialogState.password,
+            recentPasswords = remember(archivePath) {
+                RecentPasswordStore.getRecentPasswords(context)
+            },
             onPasswordChange = mainViewModel::updateExtractionPassword,
+            onRecentPasswordClick = mainViewModel::updateExtractionPassword,
             onConfirm = { mainViewModel.startExtraction(context) },
             onDismiss = mainViewModel::dismissExtractionDialog
         )

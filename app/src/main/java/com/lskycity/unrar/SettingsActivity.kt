@@ -61,6 +61,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     var openTxtWithEditor by rememberSaveable {
         mutableStateOf(AppSettings.isOpenTxtWithEditorEnabled(context))
     }
+    var recentPasswordsEnabled by rememberSaveable {
+        mutableStateOf(AppSettings.isRecentPasswordsEnabled(context))
+    }
     val versionName = remember {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "Unknown"
     }
@@ -113,6 +116,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                 onCheckedChange = { enabled ->
                     openTxtWithEditor = enabled
                     AppSettings.setOpenTxtWithEditorEnabled(context, enabled)
+                }
+            )
+            SettingSwitchRow(
+                title = "Remember Recent Passwords",
+                summary = "Store up to 3 successful archive passwords unencrypted in app-private storage and show them below password fields.",
+                checked = recentPasswordsEnabled,
+                onCheckedChange = { enabled ->
+                    recentPasswordsEnabled = enabled
+                    AppSettings.setRecentPasswordsEnabled(context, enabled)
                 }
             )
             ListItem(

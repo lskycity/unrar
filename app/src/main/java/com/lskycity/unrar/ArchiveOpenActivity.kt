@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -126,6 +128,9 @@ private fun ArchiveOpenScreen(
         mutableStateOf(request?.defaultDestinationDirectory == null)
     }
     var password by rememberSaveable { mutableStateOf("") }
+    val recentPasswords = remember(request?.sourceFile?.absolutePath) {
+        RecentPasswordStore.getRecentPasswords(context)
+    }
     var isStartingExtraction by rememberSaveable { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var directoryRefreshToken by remember { mutableStateOf(0) }
@@ -239,6 +244,7 @@ private fun ArchiveOpenScreen(
             request = request,
             destinationDirectory = selectedDestination,
             password = password,
+            recentPasswords = recentPasswords,
             isStartingExtraction = isStartingExtraction,
             onPasswordChange = { password = it },
             onChooseFolder = {
@@ -283,6 +289,7 @@ private fun ArchiveExtractConfirmation(
     request: ArchiveOpenRequest,
     destinationDirectory: File?,
     password: String,
+    recentPasswords: List<String>,
     isStartingExtraction: Boolean,
     onPasswordChange: (String) -> Unit,
     onChooseFolder: () -> Unit,
@@ -326,6 +333,17 @@ private fun ArchiveExtractConfirmation(
             label = { Text("Password") },
             singleLine = true
         )
+        if (recentPasswords.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(recentPasswords.size) { index ->
+                    val recentPassword = recentPasswords[index]
+                    AssistChip(
+                        onClick = { onPasswordChange(recentPassword) },
+                        label = { Text(recentPassword, maxLines = 1) }
+                    )
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
                 enabled = !isStartingExtraction,

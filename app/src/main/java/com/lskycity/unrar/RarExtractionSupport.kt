@@ -270,6 +270,7 @@ class RarExtractionService : Service() {
 
         when {
             result.isSuccess -> {
+                RecentPasswordStore.recordSuccessfulPassword(this, task.password)
                 ExtractionRepository.markCompleted(result.getOrNull())
             }
 

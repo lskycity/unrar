@@ -3,7 +3,10 @@ package com.lskycity.unrar
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -19,7 +22,9 @@ import java.io.File
 fun ExtractionPasswordDialog(
     archivePath: String,
     password: String,
+    recentPasswords: List<String>,
     onPasswordChange: (String) -> Unit,
+    onRecentPasswordClick: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -38,6 +43,16 @@ fun ExtractionPasswordDialog(
                     placeholder = { Text("Optional") },
                     singleLine = true
                 )
+                if (recentPasswords.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(recentPasswords) { recentPassword ->
+                            AssistChip(
+                                onClick = { onRecentPasswordClick(recentPassword) },
+                                label = { Text(recentPassword, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
