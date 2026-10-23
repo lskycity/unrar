@@ -164,6 +164,7 @@ fun MainScreen(
         storageRoots = availableFileStorageRoots(context)
         if (storageRoots.none { File(previousPath).isWithinDirectory(it.directory) }) {
             currentPath = rootPath
+            imageViewerPath = null
             if (previousPath != rootPath) {
                 Toast.makeText(context, "USB storage was removed.", Toast.LENGTH_SHORT).show()
             }
@@ -182,6 +183,7 @@ fun MainScreen(
                 File(currentPath).isWithinDirectory(it.directory)
             }) {
             currentPath = rootPath
+            imageViewerPath = null
         }
     }
 

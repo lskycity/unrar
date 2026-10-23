@@ -48,6 +48,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.request.ImageRequest
+import me.saket.telephoto.ExperimentalTelephotoApi
+import me.saket.telephoto.zoomable.DoubleClickToZoomListener
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
@@ -225,6 +227,7 @@ private fun ZoomableImage(imagePath: String, onClick: () -> Unit) {
             state = rememberZoomableImageState(zoomableState),
             contentDescription = imageFile.name,
             contentScale = ContentScale.Fit,
+            onDoubleClick = steppedDoubleClickZoom,
             onClick = { onClick() },
             modifier = Modifier.fillMaxSize()
         )
@@ -236,6 +239,32 @@ private fun ZoomableImage(imagePath: String, onClick: () -> Unit) {
                 modifier = Modifier.align(Alignment.Center)
             )
         }
+    }
+}
+
+@OptIn(ExperimentalTelephotoApi::class)
+private val steppedDoubleClickZoom = DoubleClickToZoomListener { state, centroid ->
+    val transformation = state.contentTransformation
+        .takeIf { it.isSpecified }
+        ?: return@DoubleClickToZoomListener
+    val scaleMetadata = transformation.scaleMetadata
+    if ((state.zoomFraction ?: 0f) >= 0.99f) {
+        state.resetZoom()
+        return@DoubleClickToZoomListener
+    }
+
+    val currentZoom = scaleMetadata.userZoom
+    when {
+        currentZoom < 1.4f -> {
+            state.zoomBy(zoomFactor = 1.8f / currentZoom, centroid = centroid)
+        }
+        currentZoom < 2.5f -> {
+            state.zoomBy(zoomFactor = 3.2f / currentZoom, centroid = centroid)
+        }
+        currentZoom < 4.6f -> {
+            state.zoomBy(zoomFactor = 6f / currentZoom, centroid = centroid)
+        }
+        else -> state.resetZoom()
     }
 }
 
