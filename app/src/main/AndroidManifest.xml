@@ -38,6 +38,12 @@
             android:theme="@style/Theme.Unrar" />
 
         <activity
+            android:name=".ExtractionHistoryActivity"
+            android:exported="false"
+            android:label="Extraction history"
+            android:theme="@style/Theme.Unrar" />
+
+        <activity
             android:name=".TextEditorActivity"
             android:exported="false"
             android:label="Text Editor"

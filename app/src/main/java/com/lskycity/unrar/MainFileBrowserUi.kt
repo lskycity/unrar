@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -97,6 +98,9 @@ fun FileBrowserScreen(
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
     queuePendingCount: Int,
+    queueResultCount: Int,
+    queueFailedCount: Int,
+    onDismissResultsBanner: () -> Unit,
     onCancelExtraction: () -> Unit,
     onOpenQueue: () -> Unit,
     modifier: Modifier = Modifier
@@ -157,6 +161,32 @@ fun FileBrowserScreen(
                     onCancel = onCancelExtraction,
                     onOpenQueue = onOpenQueue
                 )
+            } else if (queueResultCount > 0) {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (queueFailedCount > 0) {
+                                "$queueFailedCount extraction failure(s)"
+                            } else {
+                                "Extraction results available"
+                            },
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        TextButton(onClick = onOpenQueue) {
+                            Text("View results")
+                        }
+                        IconButton(onClick = onDismissResultsBanner) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_close),
+                                contentDescription = "Dismiss extraction results"
+                            )
+                        }
+                    }
+                }
             }
             if (currentDirectory.absolutePath != selectedStorageRoot.directory.absolutePath) {
                 Row(

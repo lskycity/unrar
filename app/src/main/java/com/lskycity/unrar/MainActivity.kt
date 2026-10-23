@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ExtractionRepository.loadHistory(applicationContext)
         updateOpenDirectoryRequest(intent)
         applyKeepScreenOnPreference()
         enableEdgeToEdge()
@@ -131,6 +132,8 @@ fun MainScreen(
     val extractionDialogState by mainViewModel.extractionDialogState.collectAsState()
     val activeExtractionState by mainViewModel.activeExtractionState.collectAsState()
     val extractionQueueState by mainViewModel.extractionQueueState.collectAsState()
+    val extractionResults by ExtractionRepository.taskResults.collectAsState()
+    val resultBannerDismissed by ExtractionRepository.isResultBannerDismissed.collectAsState()
     val selectedStorageRoot = remember(storageRoots, currentPath) {
         val currentDirectory = File(currentPath)
         storageRoots.firstOrNull { currentDirectory.isWithinDirectory(it.directory) }
@@ -442,6 +445,11 @@ fun MainScreen(
                     },
                     activeExtractionState = activeExtractionState,
                     queuePendingCount = extractionQueueState.pendingTasks.size,
+                    queueResultCount = if (resultBannerDismissed) 0 else extractionResults.size,
+                    queueFailedCount = extractionResults.count { !it.succeeded },
+                    onDismissResultsBanner = {
+                        ExtractionRepository.dismissResultBanner(context.applicationContext)
+                    },
                     onCancelExtraction = { mainViewModel.cancelExtraction(context) },
                     onOpenQueue = {
                         context.startActivity(Intent(context, ExtractionQueueActivity::class.java))

@@ -19,6 +19,8 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
+import org.json.JSONArray
+import org.json.JSONObject
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
@@ -69,6 +71,15 @@ data class ExtractionQueueState(
     val pendingTasks: List<ExtractionTask> = emptyList()
 )
 
+data class ExtractionTaskResult(
+    val task: ExtractionTask,
+    val succeeded: Boolean,
+    val message: String,
+    val isPasswordError: Boolean = false,
+    val retryTaskId: Long? = null,
+    val finishedAtMillis: Long = System.currentTimeMillis()
+)
+
 sealed interface ExtractionEvent {
     data class Completed(val outputFolderName: String) : ExtractionEvent
     data class Failed(val message: String) : ExtractionEvent
@@ -77,14 +88,41 @@ sealed interface ExtractionEvent {
 }
 
 object ExtractionRepository {
+    private const val HISTORY_FILE_NAME = "extraction_history.json"
+    private const val PREFERENCES_NAME = "extraction_history_state"
+    private const val KEY_BANNER_DISMISSED = "result_banner_dismissed"
+    private const val MAX_STORED_RESULTS = 100
+
     private val _state = MutableStateFlow(ActiveExtractionState())
     val state = _state.asStateFlow()
     private val _queueState = MutableStateFlow(ExtractionQueueState())
     val queueState = _queueState.asStateFlow()
+    private val _taskResults = MutableStateFlow<List<ExtractionTaskResult>>(emptyList())
+    val taskResults = _taskResults.asStateFlow()
+    private val _isResultBannerDismissed = MutableStateFlow(false)
+    val isResultBannerDismissed = _isResultBannerDismissed.asStateFlow()
 
     private val _events = MutableSharedFlow<ExtractionEvent>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
     private val taskIdGenerator = AtomicLong(0L)
+    private var historyLoaded = false
+
+    @Synchronized
+    fun loadHistory(context: Context) {
+        if (historyLoaded) return
+        val prefs = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        _isResultBannerDismissed.value = prefs.getBoolean(KEY_BANNER_DISMISSED, false)
+        _taskResults.value = runCatching {
+            val contents = context.openFileInput(HISTORY_FILE_NAME).bufferedReader().use { it.readText() }
+            val json = JSONArray(contents)
+            (0 until json.length()).mapNotNull { index ->
+                json.optJSONObject(index)?.let(::resultFromJson)
+            }.take(MAX_STORED_RESULTS)
+        }.getOrDefault(emptyList())
+        val largestId = _taskResults.value.maxOfOrNull { maxOf(it.task.id, it.retryTaskId ?: 0L) } ?: 0L
+        taskIdGenerator.set(maxOf(taskIdGenerator.get(), largestId))
+        historyLoaded = true
+    }
 
     @Synchronized
     fun enqueueTask(
@@ -166,10 +204,143 @@ object ExtractionRepository {
     }
 
     @Synchronized
+    fun recordCompleted(context: Context, task: ExtractionTask, outputFolder: File?) {
+        _taskResults.value = (listOf(
+            ExtractionTaskResult(
+                task = task,
+                succeeded = true,
+                message = "Extracted to ${outputFolder?.name.orEmpty()}"
+            )
+        ) + _taskResults.value).take(MAX_STORED_RESULTS)
+        _isResultBannerDismissed.value = false
+        persistHistory(context)
+        markCompleted(outputFolder)
+    }
+
+    @Synchronized
     fun markFailed(message: String) {
         _state.value = ActiveExtractionState()
         _queueState.value = _queueState.value.copy(activeTask = null)
         _events.tryEmit(ExtractionEvent.Failed(message))
+    }
+
+    @Synchronized
+    fun recordFailed(context: Context, task: ExtractionTask, message: String) {
+        _taskResults.value = (listOf(
+            ExtractionTaskResult(
+                task = task,
+                succeeded = false,
+                message = message,
+                isPasswordError = looksLikePasswordError(message)
+            )
+        ) + _taskResults.value).take(MAX_STORED_RESULTS)
+        _isResultBannerDismissed.value = false
+        persistHistory(context)
+        markFailed(message)
+    }
+
+    @Synchronized
+    fun retryFailedTask(context: Context, result: ExtractionTaskResult, password: String): ExtractionTask? {
+        val current = _taskResults.value.firstOrNull { it.task.id == result.task.id } ?: return null
+        if (current.succeeded || !current.isPasswordError || current.retryTaskId != null) return null
+        val retryTask = enqueueTask(
+            archivePath = current.task.archivePath,
+            password = password,
+            outputParentDirectoryPath = current.task.outputParentDirectoryPath,
+            outputFolderName = current.task.outputFolderName,
+            deleteArchiveOnFinish = current.task.deleteArchiveOnFinish
+        )
+        _taskResults.value = _taskResults.value.map {
+            if (it.task.id == current.task.id) it.copy(retryTaskId = retryTask.id) else it
+        }
+        persistHistory(context)
+        return retryTask
+    }
+
+    @Synchronized
+    fun deleteResult(context: Context, taskId: Long) {
+        _taskResults.value = _taskResults.value.filterNot { it.task.id == taskId }
+        persistHistory(context)
+    }
+
+    @Synchronized
+    fun clearHistory(context: Context) {
+        _taskResults.value = emptyList()
+        persistHistory(context)
+    }
+
+    @Synchronized
+    fun dismissResultBanner(context: Context) {
+        _isResultBannerDismissed.value = true
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_BANNER_DISMISSED, true).apply()
+    }
+
+    @Synchronized
+    private fun persistHistory(context: Context) {
+        val json = JSONArray().apply {
+            _taskResults.value.forEach { result -> put(resultToJson(result)) }
+        }
+        runCatching {
+            context.openFileOutput(HISTORY_FILE_NAME, Context.MODE_PRIVATE).bufferedWriter().use {
+                it.write(json.toString())
+            }
+        }
+        context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_BANNER_DISMISSED, _isResultBannerDismissed.value).apply()
+    }
+
+    private fun resultToJson(result: ExtractionTaskResult): JSONObject = JSONObject().apply {
+        put("id", result.task.id)
+        put("archivePath", result.task.archivePath)
+        put("outputParentDirectoryPath", result.task.outputParentDirectoryPath)
+        put("outputFolderName", result.task.outputFolderName)
+        put("deleteArchiveOnFinish", result.task.deleteArchiveOnFinish)
+        put("enqueuedAtMillis", result.task.enqueuedAtMillis)
+        put("succeeded", result.succeeded)
+        put("message", result.message)
+        put("isPasswordError", result.isPasswordError)
+        put("retryTaskId", result.retryTaskId)
+        put("finishedAtMillis", result.finishedAtMillis)
+    }
+
+    private fun resultFromJson(json: JSONObject): ExtractionTaskResult? {
+        val archivePath = json.optString("archivePath").takeIf(String::isNotEmpty) ?: return null
+        val id = json.optLong("id", 0L).takeIf { it > 0L } ?: return null
+        val task = ExtractionTask(
+            id = id,
+            archivePath = archivePath,
+            password = null,
+            outputParentDirectoryPath = json.optString("outputParentDirectoryPath").takeIf(String::isNotEmpty),
+            outputFolderName = json.optString("outputFolderName").takeIf(String::isNotEmpty),
+            deleteArchiveOnFinish = json.optBoolean("deleteArchiveOnFinish", false),
+            enqueuedAtMillis = json.optLong("enqueuedAtMillis", System.currentTimeMillis())
+        )
+        return ExtractionTaskResult(
+            task = task,
+            succeeded = json.optBoolean("succeeded", false),
+            message = json.optString("message"),
+            isPasswordError = json.optBoolean("isPasswordError", false),
+            retryTaskId = json.optLong("retryTaskId").takeIf { it > 0L },
+            finishedAtMillis = json.optLong("finishedAtMillis", System.currentTimeMillis())
+        )
+    }
+
+    private fun looksLikePasswordError(message: String): Boolean {
+        val normalized = message.lowercase()
+        return listOf(
+            "wrong password",
+            "password is wrong",
+            "incorrect password",
+            "password is incorrect",
+            "invalid password",
+            "password is invalid",
+            "password required",
+            "password is required",
+            "密碼錯誤",
+            "密码错误"
+        )
+            .any(normalized::contains)
     }
 
     @Synchronized
@@ -190,6 +361,11 @@ class RarExtractionService : Service() {
     private var lastNotificationCancellingState: Boolean = false
     private var lastNotificationUpdateAtMillis: Long = 0L
     private var queueJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ExtractionRepository.loadHistory(applicationContext)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -271,7 +447,7 @@ class RarExtractionService : Service() {
         when {
             result.isSuccess -> {
                 RecentPasswordStore.recordSuccessfulPassword(this, task.password)
-                ExtractionRepository.markCompleted(result.getOrNull())
+                ExtractionRepository.recordCompleted(this, task, result.getOrNull())
             }
 
             result.exceptionOrNull()?.message == EXTRACTION_CANCELLED_MESSAGE -> {
@@ -279,13 +455,15 @@ class RarExtractionService : Service() {
             }
 
             else -> {
-                ExtractionRepository.markFailed(
+                ExtractionRepository.recordFailed(
+                    this,
+                    task,
                     result.exceptionOrNull()?.message ?: "Failed to extract archive."
                 )
             }
         }
 
-        if (task.deleteArchiveOnFinish) {
+        if (task.deleteArchiveOnFinish && result.isSuccess) {
             archiveFile.delete()
         }
     }

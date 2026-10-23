@@ -1,6 +1,7 @@
 package com.lskycity.unrar
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -126,6 +127,15 @@ fun SettingsScreen(onBack: () -> Unit) {
                     recentPasswordsEnabled = enabled
                     AppSettings.setRecentPasswordsEnabled(context, enabled)
                 }
+            )
+            ListItem(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        context.startActivity(Intent(context, ExtractionHistoryActivity::class.java))
+                    },
+                headlineContent = { Text("Extraction history") },
+                supportingContent = { Text("View and manage the latest 100 extraction results.") }
             )
             ListItem(
                 headlineContent = { Text("Version") },
