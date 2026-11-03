@@ -94,6 +94,7 @@ fun FileBrowserScreen(
     onPermanentlyDelete: (File) -> Unit,
     onViewDetail: (File) -> Unit,
     onRename: (File) -> Unit,
+    onToggleHidden: (File) -> Unit,
     onNavigateUp: (ScrollPosition) -> Unit,
     onRarFileClick: (File) -> Unit,
     activeExtractionState: ActiveExtractionState,
@@ -295,6 +296,10 @@ fun FileBrowserScreen(
                         val menuActions = buildList {
                             add(FileRowMenuAction("Detail", onViewDetail))
                             add(FileRowMenuAction("Rename", onRename))
+                            add(FileRowMenuAction(
+                                if (file.name.startsWith('.')) "Unhide" else "Hide",
+                                onToggleHidden
+                            ))
                             if (!file.isDirectory) {
                                 add(FileRowMenuAction("Share", onShareFile))
                             }

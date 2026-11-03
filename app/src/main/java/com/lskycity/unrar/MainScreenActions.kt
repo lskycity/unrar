@@ -114,6 +114,48 @@ fun renameItemWithToast(
     return renamed
 }
 
+fun setItemHiddenWithToast(
+    context: Context,
+    target: File,
+    hidden: Boolean,
+    onSuccess: () -> Unit
+): Boolean {
+    val currentlyHidden = target.name.startsWith('.')
+    if (currentlyHidden == hidden) {
+        return true
+    }
+
+    val newName = if (hidden) ".${target.name}" else target.name.drop(1)
+    if (!isValidName(newName)) {
+        Toast.makeText(context, "Invalid name.", Toast.LENGTH_SHORT).show()
+        return false
+    }
+
+    val parent = target.parentFile
+    if (parent == null || !parent.exists()) {
+        Toast.makeText(context, "Parent folder is unavailable.", Toast.LENGTH_LONG).show()
+        return false
+    }
+    val destination = File(parent, newName)
+    if (destination.exists()) {
+        Toast.makeText(context, "A file/folder with this name already exists.", Toast.LENGTH_LONG).show()
+        return false
+    }
+
+    val renamed = target.renameTo(destination)
+    if (renamed) {
+        onSuccess()
+        Toast.makeText(
+            context,
+            if (hidden) "${target.name} hidden." else "${target.name} unhidden.",
+            Toast.LENGTH_SHORT
+        ).show()
+    } else {
+        Toast.makeText(context, "Failed to update ${target.name}.", Toast.LENGTH_LONG).show()
+    }
+    return renamed
+}
+
 fun deleteItemPermanentlyWithToast(
     context: Context,
     target: File,

@@ -433,6 +433,15 @@ fun MainScreen(
                         pendingRenameFile = file
                         renameNameInput = file.name
                     },
+                    onToggleHidden = { file ->
+                        setItemHiddenWithToast(
+                            context = context,
+                            target = file,
+                            hidden = !file.name.startsWith('.')
+                        ) {
+                            refreshToken++
+                        }
+                    },
                     onRarFileClick = { file ->
                         handleArchiveClick(context, file, extractionQueueState, mainViewModel::showExtractionDialog)
                     },
