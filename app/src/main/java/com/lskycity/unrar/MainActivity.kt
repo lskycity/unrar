@@ -28,6 +28,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val openDirectoryRequests = MutableStateFlow<Pair<Long, String?>>(0L to null)
@@ -115,6 +117,7 @@ fun MainScreen(
     storageVolumeRequestId: Long = 0L
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val mainViewModel: MainViewModel = viewModel()
     val rootPath = remember { sharedStorageRoot().absolutePath }
     var hasAllFilesAccess by remember { mutableStateOf(hasAllFilesAccessPermission()) }
@@ -128,6 +131,7 @@ fun MainScreen(
     var imageViewerPath by rememberSaveable { mutableStateOf<String?>(null) }
     var renameNameInput by remember { mutableStateOf("") }
     var showHiddenItems by remember { mutableStateOf(AppSettings.isShowHiddenItemsEnabled(context)) }
+    var isUpdatingHiddenItem by remember { mutableStateOf(false) }
     val scrollPositions = remember { mutableMapOf<String, ScrollPosition>() }
     val extractionDialogState by mainViewModel.extractionDialogState.collectAsState()
     val activeExtractionState by mainViewModel.activeExtractionState.collectAsState()
@@ -434,12 +438,21 @@ fun MainScreen(
                         renameNameInput = file.name
                     },
                     onToggleHidden = { file ->
-                        setItemHiddenWithToast(
-                            context = context,
-                            target = file,
-                            hidden = !file.name.startsWith('.')
-                        ) {
-                            refreshToken++
+                        if (!isUpdatingHiddenItem) {
+                            isUpdatingHiddenItem = true
+                            scope.launch {
+                                try {
+                                    setItemHiddenWithToast(
+                                        context = context,
+                                        target = file,
+                                        hidden = !file.name.startsWith('.')
+                                    ) {
+                                        refreshToken++
+                                    }
+                                } finally {
+                                    isUpdatingHiddenItem = false
+                                }
+                            }
                         }
                     },
                     onRarFileClick = { file ->

@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 fun moveItemToTrashWithToast(
     context: Context,
@@ -114,7 +116,14 @@ fun renameItemWithToast(
     return renamed
 }
 
-fun setItemHiddenWithToast(
+private enum class SetItemHiddenResult {
+    SUCCESS,
+    PARENT_UNAVAILABLE,
+    DESTINATION_EXISTS,
+    RENAME_FAILED
+}
+
+suspend fun setItemHiddenWithToast(
     context: Context,
     target: File,
     hidden: Boolean,
@@ -131,29 +140,41 @@ fun setItemHiddenWithToast(
         return false
     }
 
-    val parent = target.parentFile
-    if (parent == null || !parent.exists()) {
-        Toast.makeText(context, "Parent folder is unavailable.", Toast.LENGTH_LONG).show()
-        return false
-    }
-    val destination = File(parent, newName)
-    if (destination.exists()) {
-        Toast.makeText(context, "A file/folder with this name already exists.", Toast.LENGTH_LONG).show()
-        return false
+    val result = withContext(Dispatchers.IO) {
+        val parent = target.parentFile
+        if (parent == null || !parent.exists()) {
+            SetItemHiddenResult.PARENT_UNAVAILABLE
+        } else {
+            val destination = File(parent, newName)
+            when {
+                destination.exists() -> SetItemHiddenResult.DESTINATION_EXISTS
+                target.renameTo(destination) -> SetItemHiddenResult.SUCCESS
+                else -> SetItemHiddenResult.RENAME_FAILED
+            }
+        }
     }
 
-    val renamed = target.renameTo(destination)
-    if (renamed) {
-        onSuccess()
-        Toast.makeText(
-            context,
-            if (hidden) "${target.name} hidden." else "${target.name} unhidden.",
-            Toast.LENGTH_SHORT
-        ).show()
-    } else {
-        Toast.makeText(context, "Failed to update ${target.name}.", Toast.LENGTH_LONG).show()
+    when (result) {
+        SetItemHiddenResult.SUCCESS -> {
+            onSuccess()
+            Toast.makeText(
+                context,
+                if (hidden) "${target.name} hidden." else "${target.name} unhidden.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return true
+        }
+        SetItemHiddenResult.PARENT_UNAVAILABLE -> {
+            Toast.makeText(context, "Parent folder is unavailable.", Toast.LENGTH_LONG).show()
+        }
+        SetItemHiddenResult.DESTINATION_EXISTS -> {
+            Toast.makeText(context, "A file/folder with this name already exists.", Toast.LENGTH_LONG).show()
+        }
+        SetItemHiddenResult.RENAME_FAILED -> {
+            Toast.makeText(context, "Failed to update ${target.name}.", Toast.LENGTH_LONG).show()
+        }
     }
-    return renamed
+    return false
 }
 
 fun deleteItemPermanentlyWithToast(
