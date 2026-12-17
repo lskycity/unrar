@@ -1,6 +1,5 @@
 package com.lskycity.unrar
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,8 +39,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -88,6 +88,12 @@ fun FileBrowserScreen(
     onSelectStorageRoot: (FileStorageRoot) -> Unit,
     onOpenFile: (File) -> Unit,
     onShareFile: (File) -> Unit,
+    onMove: (File) -> Unit,
+    onCopy: (File) -> Unit,
+    selectionMode: Boolean,
+    selectedPaths: Set<String>,
+    onSelectionModeChange: (Boolean) -> Unit,
+    onToggleSelected: (File) -> Unit,
     onMoveToTrash: (File) -> Unit,
     onCreateFolder: (directory: File, name: String) -> Boolean,
     onCreateTextFile: (directory: File, name: String) -> Boolean,
@@ -165,8 +171,8 @@ fun FileBrowserScreen(
             } else if (queueResultCount > 0) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
                         Text(
                             text = if (queueFailedCount > 0) {
@@ -174,13 +180,16 @@ fun FileBrowserScreen(
                             } else {
                                 "Extraction results available"
                             },
-                            modifier = Modifier.align(Alignment.CenterVertically),
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterVertically),
+                            softWrap = true,
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        TextButton(onClick = onOpenQueue) {
+                        TextButton(modifier = Modifier.align(Alignment.CenterVertically), onClick = onOpenQueue) {
                             Text("View results")
                         }
-                        IconButton(onClick = onDismissResultsBanner) {
+                        IconButton(modifier = Modifier.size(36.dp).align(Alignment.CenterVertically), onClick = onDismissResultsBanner) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_close),
                                 contentDescription = "Dismiss extraction results"
@@ -189,7 +198,7 @@ fun FileBrowserScreen(
                     }
                 }
             }
-            if (currentDirectory.absolutePath != selectedStorageRoot.directory.absolutePath) {
+            if (currentDirectory.absolutePath != selectedStorageRoot.directory.absolutePath && !selectionMode) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -197,7 +206,12 @@ fun FileBrowserScreen(
                     Button(onClick = { onNavigateUp(gridState.toScrollPosition()) }) {
                         Text(text = "Up")
                     }
-                    Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = selectionMode,
+                            onCheckedChange = onSelectionModeChange
+                        )
+                        Box {
                         IconButton(onClick = { createMenuExpanded = true }) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_add),
@@ -276,6 +290,7 @@ fun FileBrowserScreen(
                             )
                         }
                     }
+                    }
                 }
             }
             if (entries.isEmpty()) {
@@ -287,7 +302,7 @@ fun FileBrowserScreen(
                 LazyVerticalStaggeredGrid(
                     columns = StaggeredGridCells.Adaptive(minSize = 360.dp),
                     state = gridState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalItemSpacing = 6.dp,
                     horizontalArrangement = spacedBy(6.dp),
                     contentPadding = PaddingValues(bottom = 12.dp)
@@ -303,6 +318,8 @@ fun FileBrowserScreen(
                             if (!file.isDirectory) {
                                 add(FileRowMenuAction("Share", onShareFile))
                             }
+                            add(FileRowMenuAction("Move", onMove))
+                            add(FileRowMenuAction("Copy", onCopy))
                             if (selectedStorageRoot.isPrimary) {
                                 add(FileRowMenuAction("Move to Trash", onMoveToTrash))
                             }
@@ -320,7 +337,10 @@ fun FileBrowserScreen(
                                     onOpenFile(file)
                                 }
                             },
-                            menuActions = menuActions
+                            menuActions = menuActions,
+                            selectionMode = selectionMode,
+                            selected = file.absolutePath in selectedPaths,
+                            onSelectionChange = { onToggleSelected(file) }
                         )
                     }
                 }
@@ -398,6 +418,9 @@ fun FileEntryRow(
     onClick: () -> Unit,
     menuActions: List<FileRowMenuAction>,
     secondaryText: String? = null,
+    selectionMode: Boolean = false,
+    selected: Boolean = false,
+    onSelectionChange: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -416,8 +439,8 @@ fun FileEntryRow(
                 .fillMaxWidth()
                 .combinedClickable(
                     enabled = enabled,
-                    onClick = onClick,
-                    onLongClick = { menuExpanded = true }
+                    onClick = { if (selectionMode) onSelectionChange() else onClick() },
+                    onLongClick = { if (!selectionMode) menuExpanded = true }
                 )
         ) {
             Row(
@@ -426,6 +449,9 @@ fun FileEntryRow(
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (selectionMode) {
+                    Checkbox(checked = selected, onCheckedChange = { onSelectionChange() })
+                }
                 FileLeadingVisual(file = file)
                 Column(
                     modifier = Modifier.weight(1f),
@@ -461,7 +487,7 @@ fun FileEntryRow(
         }
 
         DropdownMenu(
-            expanded = menuExpanded,
+            expanded = menuExpanded && !selectionMode,
             onDismissRequest = { menuExpanded = false }
         ) {
             menuActions.forEach { menuAction ->

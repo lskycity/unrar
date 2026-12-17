@@ -7,12 +7,14 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-fun moveItemToTrashWithToast(
+suspend fun moveItemToTrashWithToast(
     context: Context,
     file: File,
     onSuccess: () -> Unit
 ) {
-    val result = moveItemToTrash(context, file)
+    val result = withContext(Dispatchers.IO) {
+        moveItemToTrash(context, file)
+    }
     if (result.isSuccess) {
         onSuccess()
         Toast.makeText(context, "${file.name} moved to trash.", Toast.LENGTH_SHORT).show()
@@ -177,15 +179,17 @@ suspend fun setItemHiddenWithToast(
     return false
 }
 
-fun deleteItemPermanentlyWithToast(
+suspend fun deleteItemPermanentlyWithToast(
     context: Context,
     target: File,
     onSuccess: () -> Unit
 ) {
-    val deleted = if (target.isDirectory) {
-        target.deleteRecursively()
-    } else {
-        target.delete()
+    val deleted = withContext(Dispatchers.IO) {
+        if (target.isDirectory) {
+            target.deleteRecursively()
+        } else {
+            target.delete()
+        }
     }
     if (deleted) {
         onSuccess()

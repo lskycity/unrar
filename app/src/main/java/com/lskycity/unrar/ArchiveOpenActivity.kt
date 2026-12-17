@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -220,13 +223,13 @@ private fun ArchiveOpenScreen(
                 }.getOrDefault(emptyList())
             }
 
-            ArchiveDestinationPicker(
+            DirectoryPickerScreen(
                 modifier = Modifier.padding(innerPadding),
-                archiveName = request.displayName,
+                title = request.displayName,
                 currentDirectory = currentDirectory,
                 rootPath = rootPath,
                 folders = folders,
-                isStartingExtraction = isStartingExtraction,
+                isBusy = isStartingExtraction,
                 onNavigateUp = { navigateUp() },
                 onOpenFolder = { folder -> currentPath = folder.absolutePath },
                 onChooseCurrentFolder = {
@@ -374,17 +377,22 @@ private fun ArchiveExtractConfirmation(
 }
 
 @Composable
-private fun ArchiveDestinationPicker(
-    archiveName: String,
+fun DirectoryPickerScreen(
+    title: String,
     currentDirectory: File,
     rootPath: String,
     folders: List<File>,
-    isStartingExtraction: Boolean,
+    isBusy: Boolean,
     onNavigateUp: () -> Unit,
     onOpenFolder: (File) -> Unit,
     onChooseCurrentFolder: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    storageRoots: List<FileStorageRoot> = emptyList(),
+    selectedStorageRoot: FileStorageRoot? = null,
+    onSelectStorageRoot: ((FileStorageRoot) -> Unit)? = null,
+    onCancel: (() -> Unit)? = null
 ) {
+    var storageMenuExpanded by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -392,11 +400,37 @@ private fun ArchiveDestinationPicker(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text(
-            text = archiveName,
+            text = title,
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (storageRoots.size > 1 && selectedStorageRoot != null && onSelectStorageRoot != null) {
+            Box {
+                TextButton(
+                    enabled = !isBusy,
+                    onClick = { storageMenuExpanded = true }
+                ) {
+                    Text(text = selectedStorageRoot.name)
+                    Text(text = "▾")
+                }
+                DropdownMenu(
+                    expanded = storageMenuExpanded,
+                    onDismissRequest = { storageMenuExpanded = false }
+                ) {
+                    storageRoots.forEach { root ->
+                        DropdownMenuItem(
+                            enabled = !isBusy,
+                            text = { Text(root.name) },
+                            onClick = {
+                                storageMenuExpanded = false
+                                onSelectStorageRoot(root)
+                            }
+                        )
+                    }
+                }
+            }
+        }
         Text(
             text = currentDirectory.absolutePath,
             style = MaterialTheme.typography.bodySmall,
@@ -408,18 +442,23 @@ private fun ArchiveDestinationPicker(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
-                enabled = currentDirectory.absolutePath != rootPath && !isStartingExtraction,
+                enabled = currentDirectory.absolutePath != rootPath && !isBusy,
                 onClick = onNavigateUp,
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 Text("Up")
             }
             Button(
-                enabled = !isStartingExtraction,
+                enabled = !isBusy,
                 onClick = onChooseCurrentFolder,
                 contentPadding = PaddingValues(horizontal = 12.dp)
             ) {
                 Text("Use this folder")
+            }
+            onCancel?.let { cancel ->
+                TextButton(onClick = cancel) {
+                    Text(if (isBusy) "Cancel transfer" else "Cancel")
+                }
             }
         }
         if (folders.isEmpty()) {
@@ -435,6 +474,7 @@ private fun ArchiveDestinationPicker(
                 items(folders, key = { it.absolutePath }) { folder ->
                     ArchiveDirectoryEntryRow(
                         folder = folder,
+                        enabled = !isBusy,
                         onClick = { onOpenFolder(folder) }
                     )
                 }
@@ -446,6 +486,7 @@ private fun ArchiveDestinationPicker(
 @Composable
 private fun ArchiveDirectoryEntryRow(
     folder: File,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     val itemCount = remember(folder.absolutePath, folder.lastModified()) {
@@ -455,7 +496,7 @@ private fun ArchiveDirectoryEntryRow(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             modifier = Modifier

@@ -44,8 +44,9 @@ private const val NOTIFICATION_MIN_UPDATE_INTERVAL_MS = 500L
 private const val BUFFER_SIZE = 8192
 
 data class ExtractionDialogState(
-    val archivePath: String? = null,
-    val password: String = ""
+    val archivePaths: List<String> = emptyList(),
+    val password: String = "",
+    val deleteArchiveOnFinish: Boolean = false
 )
 
 data class ActiveExtractionState(
@@ -81,7 +82,7 @@ data class ExtractionTaskResult(
 )
 
 sealed interface ExtractionEvent {
-    data class Completed(val outputFolderName: String) : ExtractionEvent
+    data class Completed(val outputFolderName: String, val message: String? = null) : ExtractionEvent
     data class Failed(val message: String) : ExtractionEvent
     data class Queued(val archiveName: String, val position: Int) : ExtractionEvent
     data object Cancelled : ExtractionEvent
@@ -204,17 +205,24 @@ object ExtractionRepository {
     }
 
     @Synchronized
-    fun recordCompleted(context: Context, task: ExtractionTask, outputFolder: File?) {
+    fun recordCompleted(
+        context: Context,
+        task: ExtractionTask,
+        outputFolder: File?,
+        message: String = "Extracted to ${outputFolder?.name.orEmpty()}"
+    ) {
         _taskResults.value = (listOf(
             ExtractionTaskResult(
                 task = task,
                 succeeded = true,
-                message = "Extracted to ${outputFolder?.name.orEmpty()}"
+                message = message
             )
         ) + _taskResults.value).take(MAX_STORED_RESULTS)
         _isResultBannerDismissed.value = false
         persistHistory(context)
-        markCompleted(outputFolder)
+        _state.value = ActiveExtractionState()
+        _queueState.value = _queueState.value.copy(activeTask = null)
+        _events.tryEmit(ExtractionEvent.Completed(outputFolder?.name.orEmpty(), message))
     }
 
     @Synchronized
@@ -447,7 +455,15 @@ class RarExtractionService : Service() {
         when {
             result.isSuccess -> {
                 RecentPasswordStore.recordSuccessfulPassword(this, task.password)
-                ExtractionRepository.recordCompleted(this, task, result.getOrNull())
+                val deleteFailed = task.deleteArchiveOnFinish &&
+                    archiveFile.exists() && !archiveFile.delete()
+                val outputFolderName = result.getOrNull()?.name.orEmpty()
+                val message = if (deleteFailed) {
+                    "Extracted to $outputFolderName, but could not delete ${archiveFile.name}."
+                } else {
+                    "Extracted to $outputFolderName"
+                }
+                ExtractionRepository.recordCompleted(this, task, result.getOrNull(), message)
             }
 
             result.exceptionOrNull()?.message == EXTRACTION_CANCELLED_MESSAGE -> {
@@ -463,9 +479,6 @@ class RarExtractionService : Service() {
             }
         }
 
-        if (task.deleteArchiveOnFinish && result.isSuccess) {
-            archiveFile.delete()
-        }
     }
 
     private fun updateNotification(

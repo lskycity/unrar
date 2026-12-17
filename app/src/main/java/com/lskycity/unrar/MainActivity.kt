@@ -17,11 +17,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -43,6 +49,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -125,8 +134,19 @@ fun MainScreen(
     var currentPath by rememberSaveable { mutableStateOf(rootPath) }
     var refreshToken by remember { mutableStateOf(0) }
     var pendingPermanentDelete by remember { mutableStateOf<File?>(null) }
+    var pendingBatchDelete by remember { mutableStateOf<List<File>?>(null) }
+    var pendingZipFiles by remember { mutableStateOf<List<File>?>(null) }
+    var zipNameInput by remember { mutableStateOf("Archive.zip") }
+    var isBatchActionRunning by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedPaths by remember { mutableStateOf(emptySet<String>()) }
+    var selectionActionMenuExpanded by remember { mutableStateOf(false) }
     var pendingDetailFile by remember { mutableStateOf<File?>(null) }
     var pendingRenameFile by remember { mutableStateOf<File?>(null) }
+    var pendingFileTransfer by remember { mutableStateOf<FileTransferRequest?>(null) }
+    var folderPickerPath by remember { mutableStateOf<String?>(null) }
+    var isPerformingFileTransfer by remember { mutableStateOf(false) }
+    var fileTransferJob by remember { mutableStateOf<Job?>(null) }
     var pendingAudioPlayerFile by remember { mutableStateOf<File?>(null) }
     var imageViewerPath by rememberSaveable { mutableStateOf<String?>(null) }
     var renameNameInput by remember { mutableStateOf("") }
@@ -166,6 +186,12 @@ fun MainScreen(
         }
     }
 
+    LaunchedEffect(currentPath) {
+        selectionMode = false
+        selectedPaths = emptySet()
+        selectionActionMenuExpanded = false
+    }
+
     LaunchedEffect(storageVolumeRequestId) {
         val previousPath = currentPath
         storageRoots = availableFileStorageRoots(context)
@@ -197,7 +223,24 @@ fun MainScreen(
     val canNavigateUp = hasAllFilesAccess &&
         currentPath != selectedStorageRoot.directory.absolutePath
 
-    BackHandler(enabled = canNavigateUp && imageViewerPath == null) {
+    BackHandler(enabled = folderPickerPath != null) {
+        val pickerRoot = pendingFileTransfer?.root?.directory
+        val parent = File(folderPickerPath!!).parentFile
+        if (parent != null && pickerRoot != null && parent.isWithinDirectory(pickerRoot)) {
+            folderPickerPath = parent.absolutePath
+        } else {
+            folderPickerPath = null
+            pendingFileTransfer = null
+        }
+    }
+
+    BackHandler(enabled = selectionMode && folderPickerPath == null) {
+        selectionMode = false
+        selectedPaths = emptySet()
+        selectionActionMenuExpanded = false
+    }
+
+    BackHandler(enabled = !selectionMode && folderPickerPath == null && canNavigateUp && imageViewerPath == null) {
         scrollPositions[currentPath] = ScrollPosition(
             firstVisibleItemIndex = scrollPositions[currentPath]?.firstVisibleItemIndex ?: 0,
             firstVisibleItemScrollOffset = scrollPositions[currentPath]?.firstVisibleItemScrollOffset ?: 0
@@ -229,6 +272,12 @@ fun MainScreen(
                 .orEmpty()
         }
     }
+    val selectedFiles = remember(entries, selectedPaths) {
+        entries.filter { it.absolutePath in selectedPaths }
+    }
+    val selectedArchives = remember(selectedFiles) {
+        selectedFiles.filter(::isArchiveFile)
+    }
     val imagePathsInCurrentFolder = remember(entries) {
         entries.filter { it.isFile && isImageFile(it) }.map { it.absolutePath }
     }
@@ -240,7 +289,7 @@ fun MainScreen(
                     refreshToken++
                     Toast.makeText(
                         context,
-                        "Extracted to ${event.outputFolderName}",
+                        event.message ?: "Extracted to ${event.outputFolderName}",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -264,17 +313,101 @@ fun MainScreen(
         }
     }
 
-    extractionDialogState.archivePath?.let { archivePath ->
+    extractionDialogState.archivePaths.takeIf { it.isNotEmpty() }?.let { archivePaths ->
         ExtractionPasswordDialog(
-            archivePath = archivePath,
+            archivePaths = archivePaths,
             password = extractionDialogState.password,
-            recentPasswords = remember(archivePath) {
+            deleteArchiveOnFinish = extractionDialogState.deleteArchiveOnFinish,
+            recentPasswords = remember {
                 RecentPasswordStore.getRecentPasswords(context)
             },
             onPasswordChange = mainViewModel::updateExtractionPassword,
+            onDeleteArchiveOnFinishChange = mainViewModel::updateDeleteArchiveOnFinish,
             onRecentPasswordClick = mainViewModel::updateExtractionPassword,
             onConfirm = { mainViewModel.startExtraction(context) },
             onDismiss = mainViewModel::dismissExtractionDialog
+        )
+    }
+
+    pendingBatchDelete?.let { files ->
+        BatchDeleteDialog(
+            itemCount = files.size,
+            canMoveToTrash = selectedStorageRoot.isPrimary,
+            isBusy = isBatchActionRunning,
+            onMoveToTrash = {
+                if (!isBatchActionRunning) {
+                    scope.launch {
+                        isBatchActionRunning = true
+                        try {
+                            deleteFilesWithToast(
+                                context = context,
+                                files = files,
+                                permanently = false,
+                                storageRoots = storageRoots.map { it.directory }
+                            ) { if (it > 0) refreshToken++ }
+                        } finally {
+                            isBatchActionRunning = false
+                            pendingBatchDelete = null
+                            selectionMode = false
+                            selectedPaths = emptySet()
+                        }
+                    }
+                }
+            },
+            onDeletePermanently = {
+                if (!isBatchActionRunning) {
+                    scope.launch {
+                        isBatchActionRunning = true
+                        try {
+                            deleteFilesWithToast(
+                                context = context,
+                                files = files,
+                                permanently = true,
+                                storageRoots = storageRoots.map { it.directory }
+                            ) { if (it > 0) refreshToken++ }
+                        } finally {
+                            isBatchActionRunning = false
+                            pendingBatchDelete = null
+                            selectionMode = false
+                            selectedPaths = emptySet()
+                        }
+                    }
+                }
+            },
+            onDismiss = { pendingBatchDelete = null }
+        )
+    }
+
+    pendingZipFiles?.let { files ->
+        CreateZipDialog(
+            name = zipNameInput,
+            onNameChange = { zipNameInput = it },
+            isBusy = isBatchActionRunning,
+            onCreate = {
+                if (!isBatchActionRunning) {
+                    scope.launch {
+                        isBatchActionRunning = true
+                        try {
+                            val succeeded = compressFilesToZipWithToast(
+                                context = context,
+                                files = files,
+                                currentDirectory = File(currentPath),
+                                nameInput = zipNameInput,
+                                storageRoots = storageRoots.map { it.directory }
+                            ) { refreshToken++ }
+                            if (succeeded) pendingZipFiles = null
+                        } finally {
+                            isBatchActionRunning = false
+                        }
+                    }
+                }
+            },
+            onDismiss = {
+                if (!isBatchActionRunning) {
+                    pendingZipFiles = null
+                    zipNameInput = "Archive.zip"
+                }
+            }
         )
     }
 
@@ -282,10 +415,12 @@ fun MainScreen(
         PermanentDeleteDialog(
             target = target,
             onConfirm = {
-                deleteItemPermanentlyWithToast(context, target) {
-                    refreshToken++
-                }
                 pendingPermanentDelete = null
+                scope.launch {
+                    deleteItemPermanentlyWithToast(context, target) {
+                        refreshToken++
+                    }
+                }
             },
             onDismiss = { pendingPermanentDelete = null }
         )
@@ -334,30 +469,137 @@ fun MainScreen(
             modifier = Modifier.fillMaxSize(),
             topBar = {
                 TopAppBar(
+                    navigationIcon = {
+                        if (selectionMode) {
+                            ActionTooltipIconButton(
+                                label = "Exit selection mode",
+                                iconRes = R.drawable.ic_close,
+                                onClick = {
+                                    selectionMode = false
+                                    selectedPaths = emptySet()
+                                    selectionActionMenuExpanded = false
+                                }
+                            )
+                        }
+                    },
                     title = {
                         Text(
-                            text = if (hasAllFilesAccess) "Files" else "Permission Required"
+                            text = if (selectionMode) {
+                                "${selectedFiles.size} selected"
+                            } else if (hasAllFilesAccess) {
+                                "Files"
+                            } else {
+                                "Permission Required"
+                            }
                         )
                     },
                     actions = {
-                        IconButton(
-                            onClick = {
-                                context.startActivity(Intent(context, TrashActivity::class.java))
+                        if (selectionMode) {
+                            if (selectedFiles.isNotEmpty()) {
+                                ActionTooltipIconButton(
+                                    label = "Move",
+                                    iconRes = R.drawable.ic_move,
+                                    onClick = {
+                                        pendingFileTransfer = FileTransferRequest(
+                                            sources = selectedFiles,
+                                            operation = FileTransferOperation.MOVE,
+                                            root = selectedStorageRoot
+                                        )
+                                        folderPickerPath = currentPath
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                    }
+                                )
+                                ActionTooltipIconButton(
+                                    label = "Compress",
+                                    iconRes = R.drawable.ic_file_archive,
+                                    onClick = {
+                                        pendingZipFiles = selectedFiles
+                                        zipNameInput = "Archive.zip"
+                                        selectionMode = false
+                                        selectedPaths = emptySet()
+                                    }
+                                )
+                                ActionTooltipIconButton(
+                                    label = "Delete",
+                                    iconRes = R.drawable.ic_trash,
+                                    onClick = { pendingBatchDelete = selectedFiles }
+                                )
                             }
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_trash),
-                                contentDescription = "Trash"
+                            Box {
+                                ActionTooltipIconButton(
+                                    label = "More selection actions",
+                                    iconRes = R.drawable.ic_more_vert,
+                                    onClick = { selectionActionMenuExpanded = true }
+                                )
+                                DropdownMenu(
+                                    expanded = selectionActionMenuExpanded,
+                                    onDismissRequest = { selectionActionMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        enabled = entries.isNotEmpty(),
+                                        text = {
+                                            Text(
+                                                if (selectedFiles.size == entries.size) {
+                                                    "Deselect all"
+                                                } else {
+                                                    "Select all"
+                                                }
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedPaths = if (selectedFiles.size == entries.size) {
+                                                emptySet()
+                                            } else {
+                                                entries.mapTo(mutableSetOf<String>()) { it.absolutePath }
+                                            }
+                                            selectionActionMenuExpanded = false
+                                        }
+                                    )
+                                    if (selectedArchives.isNotEmpty()) {
+                                        DropdownMenuItem(
+                                            text = { Text("Extract ${selectedArchives.size} archive(s)") },
+                                            onClick = {
+                                                val queuedPaths = extractionQueueState.pendingTasks
+                                                    .mapTo(mutableSetOf()) { it.archivePath }
+                                                val activePath = extractionQueueState.activeTask?.archivePath
+                                                val notAlreadyQueued = selectedArchives.filterNot {
+                                                    it.absolutePath == activePath || it.absolutePath in queuedPaths
+                                                }
+                                                if (notAlreadyQueued.isNotEmpty()) {
+                                                    mainViewModel.showExtractionDialog(
+                                                        notAlreadyQueued.map { it.absolutePath }
+                                                    )
+                                                }
+                                                if (notAlreadyQueued.size < selectedArchives.size) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Already extracting or queued archives were skipped.",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                selectionMode = false
+                                                selectedPaths = emptySet()
+                                                selectionActionMenuExpanded = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            ActionTooltipIconButton(
+                                label = "Trash",
+                                iconRes = R.drawable.ic_trash,
+                                onClick = {
+                                    context.startActivity(Intent(context, TrashActivity::class.java))
+                                }
                             )
-                        }
-                        IconButton(
-                            onClick = {
-                                context.startActivity(Intent(context, SettingsActivity::class.java))
-                            }
-                        ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_settings),
-                                contentDescription = "Settings"
+                            ActionTooltipIconButton(
+                                label = "Settings",
+                                iconRes = R.drawable.ic_settings,
+                                onClick = {
+                                    context.startActivity(Intent(context, SettingsActivity::class.java))
+                                }
                             )
                         }
                     }
@@ -368,6 +610,91 @@ fun MainScreen(
                 PermissionRequiredScreen(
                     modifier = Modifier.padding(innerPadding),
                     onOpenSettings = { openAllFilesAccessSettings(context) }
+                )
+            } else if (folderPickerPath != null && pendingFileTransfer != null) {
+                val request = pendingFileTransfer!!
+                val pickerDirectory = File(folderPickerPath!!)
+                val folders = remember(folderPickerPath, refreshToken, showHiddenItems) {
+                    runCatching {
+                        pickerDirectory.listFiles()
+                            ?.filter { it.isDirectory && (showHiddenItems || !it.isHidden) }
+                            ?.sortedWith(Comparator { first, second ->
+                                compareNaturalFileNames(first.name, second.name)
+                            })
+                            .orEmpty()
+                    }.getOrDefault(emptyList())
+                }
+                DirectoryPickerScreen(
+                    modifier = Modifier.padding(innerPadding),
+                    title = if (request.operation == FileTransferOperation.MOVE) {
+                        if (request.sources.size == 1) "Move ${request.sources.single().name}"
+                        else "Move ${request.sources.size} items"
+                    } else {
+                        if (request.sources.size == 1) "Copy ${request.sources.single().name}"
+                        else "Copy ${request.sources.size} items"
+                    },
+                    currentDirectory = pickerDirectory,
+                    rootPath = request.root.directory.absolutePath,
+                    folders = folders,
+                    isBusy = isPerformingFileTransfer,
+                    onNavigateUp = {
+                        val parent = pickerDirectory.parentFile
+                        if (parent != null && parent.isWithinDirectory(request.root.directory)) {
+                            folderPickerPath = parent.absolutePath
+                        }
+                    },
+                    onOpenFolder = { folder ->
+                        if (!isPerformingFileTransfer) folderPickerPath = folder.absolutePath
+                    },
+                    onChooseCurrentFolder = {
+                        if (!isPerformingFileTransfer) {
+                            val job = scope.launch(start = CoroutineStart.LAZY) {
+                                isPerformingFileTransfer = true
+                                try {
+                                    transferItemsWithToast(
+                                        context = context,
+                                        sources = request.sources,
+                                        destinationDirectory = pickerDirectory,
+                                        operation = request.operation,
+                                        storageRoots = storageRoots.map { it.directory }
+                                    ) {
+                                        refreshToken++
+                                    }
+                                    folderPickerPath = null
+                                    pendingFileTransfer = null
+                                } catch (_: CancellationException) {
+                                    refreshToken++
+                                    Toast.makeText(
+                                        context,
+                                        "Transfer cancelled. Items already transferred remain in the destination.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    folderPickerPath = null
+                                    pendingFileTransfer = null
+                                } finally {
+                                    isPerformingFileTransfer = false
+                                    fileTransferJob = null
+                                }
+                            }
+                            fileTransferJob = job
+                            job.start()
+                        }
+                    },
+                    storageRoots = storageRoots,
+                    selectedStorageRoot = request.root,
+                    onSelectStorageRoot = { root ->
+                        pendingFileTransfer = request.copy(root = root)
+                        folderPickerPath = root.directory.absolutePath
+                    },
+                    onCancel = {
+                        val job = fileTransferJob
+                        if (job?.isActive == true) {
+                            job.cancel()
+                        } else {
+                            folderPickerPath = null
+                            pendingFileTransfer = null
+                        }
+                    }
                 )
             } else {
                 FileBrowserScreen(
@@ -412,9 +739,40 @@ fun MainScreen(
                         }
                     },
                     onShareFile = { file -> shareFile(context, file) },
+                    selectionMode = selectionMode,
+                    selectedPaths = selectedPaths,
+                    onSelectionModeChange = { enabled ->
+                        selectionMode = enabled
+                        if (!enabled) selectedPaths = emptySet()
+                    },
+                    onToggleSelected = { file ->
+                        selectedPaths = if (file.absolutePath in selectedPaths) {
+                            selectedPaths - file.absolutePath
+                        } else {
+                            selectedPaths + file.absolutePath
+                        }
+                    },
+                    onMove = { file ->
+                        pendingFileTransfer = FileTransferRequest(
+                            sources = listOf(file),
+                            operation = FileTransferOperation.MOVE,
+                            root = selectedStorageRoot
+                        )
+                        folderPickerPath = currentPath
+                    },
+                    onCopy = { file ->
+                        pendingFileTransfer = FileTransferRequest(
+                            sources = listOf(file),
+                            operation = FileTransferOperation.COPY,
+                            root = selectedStorageRoot
+                        )
+                        folderPickerPath = currentPath
+                    },
                     onMoveToTrash = { file ->
-                        moveItemToTrashWithToast(context, file) {
-                            refreshToken++
+                        scope.launch {
+                            moveItemToTrashWithToast(context, file) {
+                                refreshToken++
+                            }
                         }
                     },
                     onCreateFolder = { directory, name ->
@@ -495,6 +853,27 @@ fun MainScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ActionTooltipIconButton(
+    label: String,
+    iconRes: Int,
+    onClick: () -> Unit
+) {
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState()
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = label
+            )
+        }
+    }
+}
+
 class MainViewModel : ViewModel() {
     private val _extractionDialogState = MutableStateFlow(ExtractionDialogState())
     val extractionDialogState = _extractionDialogState.asStateFlow()
@@ -504,15 +883,25 @@ class MainViewModel : ViewModel() {
     val extractionQueueState = ExtractionRepository.queueState
     val events: Flow<ExtractionEvent> = merge(ExtractionRepository.events, localEvents)
 
-    fun showExtractionDialog(archivePath: String) {
-        if (_extractionDialogState.value.archivePath == archivePath) {
+    fun showExtractionDialog(archivePath: String) = showExtractionDialog(listOf(archivePath))
+
+    fun showExtractionDialog(archivePaths: List<String>) {
+        val distinctPaths = archivePaths.distinct()
+        if (distinctPaths.isEmpty()) return
+        if (_extractionDialogState.value.archivePaths == distinctPaths) {
             return
         }
-        _extractionDialogState.value = ExtractionDialogState(archivePath = archivePath)
+        _extractionDialogState.value = ExtractionDialogState(archivePaths = distinctPaths)
     }
 
     fun updateExtractionPassword(password: String) {
         _extractionDialogState.value = _extractionDialogState.value.copy(password = password)
+    }
+
+    fun updateDeleteArchiveOnFinish(delete: Boolean) {
+        _extractionDialogState.value = _extractionDialogState.value.copy(
+            deleteArchiveOnFinish = delete
+        )
     }
 
     fun dismissExtractionDialog() {
@@ -521,20 +910,23 @@ class MainViewModel : ViewModel() {
 
     fun startExtraction(context: Context) {
         val state = _extractionDialogState.value
-        val archivePath = state.archivePath ?: return
-        val isRunning = activeExtractionState.value.isRunning
-        val queuePosition = RarExtractionService.enqueue(
-            context = context.applicationContext,
-            archivePath = archivePath,
-            password = state.password.ifBlank { null }
-        )
-        if (isRunning && queuePosition > 0) {
-            localEvents.tryEmit(
-                ExtractionEvent.Queued(
-                    archiveName = File(archivePath).name,
-                    position = queuePosition
-                )
+        if (state.archivePaths.isEmpty()) return
+        state.archivePaths.forEachIndexed { index, archivePath ->
+            val isRunning = activeExtractionState.value.isRunning
+            val queuePosition = RarExtractionService.enqueue(
+                context = context.applicationContext,
+                archivePath = archivePath,
+                password = state.password.ifBlank { null },
+                deleteArchiveOnFinish = state.deleteArchiveOnFinish
             )
+            if ((isRunning || index > 0) && queuePosition > 0) {
+                localEvents.tryEmit(
+                    ExtractionEvent.Queued(
+                        archiveName = File(archivePath).name,
+                        position = queuePosition
+                    )
+                )
+            }
         }
         _extractionDialogState.value = ExtractionDialogState()
     }

@@ -129,6 +129,20 @@ private fun ExtractionQueueScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+                itemsIndexed(pendingTasks, key = { _, task -> task.id }) { index, task ->
+                    ExtractionTaskRow(
+                        task = task,
+                        status = "Queued #${index + 1}",
+                        onRemove = {
+                            val removed = ExtractionRepository.removePendingTask(task.id)
+                            if (removed) {
+                                Toast.makeText(context, "Removed from queue.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Task not found in queue.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
                 if (taskResults.isNotEmpty()) {
                     item {
                         Text(
@@ -147,20 +161,6 @@ private fun ExtractionQueueScreen(onBack: () -> Unit) {
                             onDelete = { ExtractionRepository.deleteResult(context, result.task.id) }
                         )
                     }
-                }
-                itemsIndexed(pendingTasks, key = { _, task -> task.id }) { index, task ->
-                    ExtractionTaskRow(
-                        task = task,
-                        status = "Queued #${index + 1}",
-                        onRemove = {
-                            val removed = ExtractionRepository.removePendingTask(task.id)
-                            if (removed) {
-                                Toast.makeText(context, "Removed from queue.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Task not found in queue.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
                 }
             }
         }
